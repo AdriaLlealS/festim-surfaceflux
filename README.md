@@ -9,11 +9,11 @@ FESTIM's `SurfaceFlux` integrates −D∇c·n using the gradient of the cell beh
 As a result, small fluxes are wrong by orders of magnitude, transient outflows show spurious peaks, and the particle balance does not close. This repository shows this on 1D, 2D and 3D test cases and on a simplified 3D monoblock, and computes the consistent flux (the residual of the discrete equations) with a few lines of code.
 
 - **Paper (draft):** [`paper/paper.pdf`](paper/paper.pdf), *Gradient-based surface fluxes in finite-element hydrogen transport simulations: spurious permeation peaks, broken particle balances, and a consistent alternative*. The main document: the decomposition of the error, when it is large, the test cases, the monoblock, the fix verified against analytic solutions, and how FESTIM, TMAP8 and COMSOL compute surface fluxes.
-- **Report:** [`report/surfaceflux_report.pdf`](report/surfaceflux_report.pdf). The earlier, longer technical report, with more detail on each test case. It covers the coolant-permeation peak of the 3D monoblock study of Delaporte-Mathurin et al. (Nucl. Fusion 64 (2024) 026003).
+- **Report:** [`report/surfaceflux_report.pdf`](report/surfaceflux_report.pdf). A 5-page note for the FESTIM developers: the issue, the evidence, the analysis and the fix.
 - **Minimal example:** [`mwe_source_1d.py`](mwe_source_1d.py). Steady 1D diffusion with a uniform source: `SurfaceFlux` reads 0.45 instead of 0.5 at each end on 10 cells, the consistent flux 0.5 on any mesh.
 - **Issue text** for festim-dev/FESTIM: [`ISSUE.md`](ISSUE.md).
 
-**Terminology.** The paper calls the flux the solver balances the *consistent* flux, and `SurfaceFlux` the *gradient* flux. The code and the report call the consistent flux *exact* (`exact_flux.py`, `ExactFlux`, `exact_*` columns).
+**Terminology.** The paper and the report call the flux the solver balances the *consistent* flux; the paper calls `SurfaceFlux` the *gradient* flux. The scripts call the consistent flux *exact* (`exact_flux.py`, `ExactFlux`, `exact_*` columns).
 
 ## Contents
 

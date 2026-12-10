@@ -3,15 +3,15 @@ slab no extrusion: SF coolant peak 6.93e+07 H/s at 5.79e+04 s, exact there 4.76e
 slab with extrusion: SF coolant peak 6.48e+07 H/s at 5.79e+04 s, exact there 3.82e+03; end SF 3.05e+06 exact 4.21e+04; exact monotone: True
 1D 50 cells recomb nosink: SF peak 0.0334 at t=3.85, exact there 2.86e-05, steady 0.000998; peak/steady 33.5
 slab nostub balance SurfaceFlux: max |res| 0.26 (t=3.12e+03), end -0.26
-slab nostub balance exact: max |res| 3.6e-10 (t=1.33e+06), end -1e-10
+slab nostub balance consistent flux: max |res| 3.6e-10 (t=1.33e+06), end -1e-10
 slab stub balance sf: max |res| 0.26, end -0.26
 slab stub balance exact: max |res| 3.7e-10, end 1.1e-10
 case_1d_recomb_nosink_50.csv: closure SF-(exact+piling+sink) 1.4e-12; end SF 0.000998 exact 0.000998 sink share 0
 case_1d_recomb_sink_50.csv: closure SF-(exact+piling+sink) 4.5e-12; end SF 0.006897 exact 0.0004195 sink share 0.006478
 1D balance no sink SurfaceFlux: max |res| (t>=0.01) 0.083, end 2.9e-09
-1D balance no sink exact: max |res| (t>=0.01) 3e-09, end 3e-09
+1D balance no sink consistent flux: max |res| (t>=0.01) 3e-09, end 3e-09
 1D balance with sink SurfaceFlux: max |res| (t>=0.01) 0.084, end -0.022
-1D balance with sink exact: max |res| (t>=0.01) 9.9e-12, end 9.9e-12
+1D balance with sink consistent flux: max |res| (t>=0.01) 9.9e-12, end 9.9e-12
 case_2d_recomb_32.csv bottom t=0.0102: SF 7.7e-10 exact 1.06e-24 piling 7.7e-10 reading 3.74e-13 corner -2e-26
 case_2d_recomb_32.csv bottom t=0.102: SF 0.000154 exact 9.89e-12 piling 0.000153 reading 1.68e-06 corner -3e-16
 case_2d_recomb_32.csv bottom t=4.04: SF 0.0295 exact 7.95e-06 piling 0.0279 reading 0.0016 corner -6e-11

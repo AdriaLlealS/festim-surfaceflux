@@ -19,8 +19,8 @@ RES = ROOT / "results"
 PAPER = "--paper" in sys.argv
 OUT = ROOT / ("paper" if PAPER else "report") / "figures"
 L_SF = "gradient flux" if PAPER else "SurfaceFlux"
-L_EX = "consistent flux" if PAPER else "exact"
-L_REF = "Delaporte-Mathurin et al. 2024" if PAPER else "paper, Fig. 7 (FESTIM 0.10 SurfaceFlux)"
+L_EX = "consistent flux"
+L_REF = "Delaporte-Mathurin et al. 2024" if PAPER else "Delaporte-Mathurin et al. 2024, Fig. 7"
 OUT.mkdir(parents=True, exist_ok=True)
 REMI = ROOT / "monoblock" / "reference" / "delaporte-mathurin2024_instant_recomb_derived_quantities.csv"
 
@@ -173,7 +173,7 @@ for ax, (name, title, letter) in zip(axes[:2], (
     sink = d.wall_sink_outlet if "wall_sink_outlet" in d else 0.0 * d.t
     ax.plot(d.t, d.exported_outlet, color=SF, lw=2.4, label=L_SF)
     ax.plot(d.t, d.exact_outlet, color=EXACT, label=L_EX)
-    ax.plot(d.t, piling, color=PILING, lw=1.2, label="H piling up in the share")
+    ax.plot(d.t, piling, color=PILING, lw=1.2, label="accumulation in the share")
     if "wall_sink_outlet" in d:
         ax.plot(d.t, sink, color=SINK, lw=1.2, label="sink in the share")
     ax.plot(d.t, d.exact_outlet + piling + sink, color=INK, lw=1.0, ls=(0, (4, 3)),
@@ -222,7 +222,7 @@ for ax, (name, w, title, scale, letter) in zip(axes.flat, (
     piling, reading, corner = parts(d, w)
     ax.plot(d.t, d[f"exported_{w}"], color=SF, lw=2.4, label=L_SF)
     ax.plot(d.t, d[f"exact_{w}"], color=EXACT, label=L_EX)
-    ax.plot(d.t, piling, color=PILING, lw=1.2, label="H piling up in the share")
+    ax.plot(d.t, piling, color=PILING, lw=1.2, label="accumulation in the share")
     ax.plot(d.t, reading, color=READING, lw=1.2, label="reading error")
     ax.plot(d.t, d[f"exact_{w}"] + piling + reading + corner, color=INK, lw=1.0, ls=(0, (4, 3)),
             label="sum of the terms")
