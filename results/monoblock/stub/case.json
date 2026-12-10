@@ -1,0 +1,31 @@
+{
+  "stub": true,
+  "e": 0.004,
+  "w": 0.023,
+  "T_plasma": 1063.8114,
+  "c0": 2.6320505125815383e+21,
+  "atol": 383.33333333333337,
+  "surface_bc": {
+    "plasma": "dirichlet",
+    "coolant": "recomb",
+    "gap_W": "dirichlet",
+    "gap_Cu": "dirichlet",
+    "top_pipe": "dirichlet",
+    "stub_end": "insulated",
+    "toroidal_W": "dirichlet",
+    "toroidal_Cu": "insulated",
+    "toroidal_CuCrZr": "insulated",
+    "symmetry_y_W": "insulated",
+    "symmetry_z_W": "insulated",
+    "symmetry_y_Cu": "insulated",
+    "symmetry_z_Cu": "insulated",
+    "symmetry_y_CuCrZr": "insulated",
+    "symmetry_z_CuCrZr": "insulated"
+  },
+  "mpi_ranks": 24,
+  "n_cells": 344880,
+  "n_steps": 239,
+  "n_fail": 0,
+  "done": true,
+  "wall_time_s": 896.2
+}

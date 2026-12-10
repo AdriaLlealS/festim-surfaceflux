@@ -1,0 +1,367 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\lstset{language=Python,basicstyle=\ttfamily\small,columns=fixed,basewidth=0.5em,keepspaces=true,
+  commentstyle=\color{black!55},keywordstyle=\color{blue!50!black},frame=single,
+  rulecolor=\color{black!25},xleftmargin=4pt,xrightmargin=4pt,aboveskip=6pt,belowskip=6pt}
+
+\newcommand{\SF}{\texttt{SurfaceFlux}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\e}[1]{\times10^{#1}}
+\newcommand{\jump}[1]{[\![#1]\!]}
+
+\title{FESTIM's \SF{} is not the flux through the surface:\\
+a spurious coolant-permeation peak, a broken particle balance,\\ and how to compute the exact flux}
+\author{Adrià Lleal}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+While reproducing the 3D monoblock study of Delaporte-Mathurin et al.~\cite{delaporte2024} with FESTIM~2.2, we found that the peak in the permeation flux to the coolant is not physical. It also appears in a simplified monoblock without the pipe extrusion that the paper uses to explain it, and in a 1D slab. It comes from the post-processing. \SF{} integrates $-D\nabla c_h\cdot\mathbf n$ with the gradient of the cell behind each facet, and this is not the flux the solver balances at the surface nodes. On top of the true flux, \SF{} counts the hydrogen piling up next to the surface (during transients), the hydrogen removed by volume sinks next to it (permanently), and, in 2D and 3D, a reading error from the jumps of the discrete gradient between cells (permanently). All three are $O(h)$, but they scale with the storage, sink or flow next to the surface, not with the flux being measured. Small fluxes are therefore wrong by orders of magnitude, and the integrated particle balance does not close. The exact flux is the residual of the discrete equations tested with the sum of the surface's hat functions. It costs one assembly per surface and time step, closes the balance to solver tolerance, and converges as $h^2$ to the analytic solution of our 1D tests.
+\end{abstract}
+
+% =====================================================================================
+\section{Introduction}\label{sec:intro}
+
+We were reproducing the 3D simulations of ITER-like monoblocks of Delaporte-Mathurin et al.~\cite{delaporte2024}. Their Fig.~7 shows the permeation flux of hydrogen to the coolant. According to the authors, it ``reaches a maximum close to $10^5$\,s, and next decreases due to the desorption from the top surface of extrusion of the CuCrZr pipe between monoblocks''. Their data (grey in Fig.~\ref{fig:intro}a) peak at $3.05\e{7}$\,H/s at $8.9\e{4}$\,s for the whole monoblock and fall to $1.29\e{7}$\,H/s at $10^7$\,s.
+
+A peak is not expected in this problem. The implanted flux, the temperature field and the boundary conditions are constant in time, and the monoblock starts empty. The equations of mobile and trapped hydrogen (Section~\ref{sec:equations}) form a cooperative system: more mobile hydrogen can only speed up trapping, and more trapped hydrogen can only increase detrapping. By the comparison principle, the state at time $t+s$ stays above the state at time $t$, because it evolves under the same conditions from a non-negative state rather than from zero. Every concentration therefore increases monotonically with time. So do the recombination flux $K_r c^2$ to the coolant and the outflows through the $c=0$ surfaces, where the concentration grows into the domain from a fixed zero value. No outflow can peak, and outflow through the extrusion cannot make the coolant flux decrease.
+
+To test the paper's explanation directly, we removed the extrusion. Our simplified monoblock (Fig.~\ref{fig:monoblock}) keeps the paper's layers: 5\,mm of W, 1\,mm of Cu and 1.5\,mm of CuCrZr. It flattens the cooling pipe into a straight slab, so the coolant is a plane at 7.5\,mm depth, and the CuCrZr layer ends at the gap instead of continuing into it. There is no top-pipe surface. The materials, traps, implantation, recombination and temperature are those of the paper's code. If the extrusion caused the peak, this geometry should have none.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=13mm,y=-5.6mm,font=\small]
+  % layers (x: along the pipe, mm; y: depth, mm)
+  \fill[black!18]  (0,0) rectangle (2,5);
+  \fill[orange!30] (0,5) rectangle (2,6);
+  \fill[brown!35]  (0,6) rectangle (2,7.5);
+  \fill[brown!15]  (2,6) rectangle (2.5,7.5);
+  \draw[thick] (0,0) -- (2,0) -- (2,7.5) -- (0,7.5) -- cycle;
+  \draw (0,5) -- (2,5);  \draw (0,6) -- (2,6);
+  \draw[thick,dashed] (2,6) -- (2.5,6) -- (2.5,7.5) -- (2,7.5);
+  \node at (1,2.5) {W};  \node at (1,5.5) {Cu};  \node at (1,6.75) {CuCrZr};
+  % depth ticks
+  \foreach \d/\l in {0/0,5/5,6/6,7.5/7.5} \draw (0,\d) -- (-0.08,\d) node[left] {\l};
+  \node[rotate=90] at (-0.55,3.75) {depth $x$ (mm)};
+  \foreach \p/\l in {0/0,2/2,2.5/2.5} \draw (\p,7.5) -- (\p,7.65) node[below] {\l};
+  \node at (1.25,8.75) {along the pipe, $y$ (mm)};
+  % boundary conditions
+  \node[above] at (1,0) {plasma: $c = \varphi R_p / D_\mathrm{W}$};
+  \draw[->] (3.0,1.3) node[right,align=left] {gap: $c = 0$\\(W and Cu faces)} -- (2.03,1.3);
+  \draw[->] (3.0,5.0) node[right,align=left] {extrusion top, $\Gamma_\text{top pipe}$:\\$c = 0$} -- (2.3,5.97);
+  \draw[->] (3.0,6.9) node[right,align=left] {mid-gap: zero flux} -- (2.52,6.9);
+  \draw[->] (3.0,8.0) node[right,align=left] {coolant: outflow $K_r c^2$} -- (1.6,7.52);
+  \node[rotate=90] at (-0.12,1.9) {\footnotesize symmetry};
+\end{tikzpicture}
+\caption{Cross-section of the simplified monoblock along the pipe (not to scale). We model a quarter: from the mid-plane of the monoblock ($y=0$) to the poloidal gap ($y=e/2=2$\,mm), and from the toroidal mid-plane ($z=0$) to the toroidal gap ($z=w/2=11.5$\,mm, not shown). At $z=w/2$ the W face has $c=0$ and the Cu and CuCrZr faces have zero flux. The planes $y=0$ and $z=0$ are symmetry planes (zero flux). Solid: our geometry, with the end of the CuCrZr layer at $y=e/2$ a zero-flux face. Dashed: the variant with the paper's extrusion, where the CuCrZr layer continues 0.5\,mm to the middle of the gap, and its top surface has $c=0$.}
+\label{fig:monoblock}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_intro.pdf}
+\caption{(a) Permeation flux to the coolant for the whole monoblock: the paper's data (grey, $-4\times$ the quarter-model column of their output), and our slab without (solid) and with (dashed) the extrusion, from \SF{} (blue) and from the exact flux of Section~\ref{sec:fix} (orange). (b) Outflow through the recombination outlet of the 1D slab of Section~\ref{sec:setups} (50 cells, no sink). (c) Particle balance of the slab without the extrusion: absorbed flux minus all outflows and $\mathrm dI/\mathrm dt$, relative to the absorbed flux. ``\SF'': every flux from \SF{}. ``exact'': every flux exact.}
+\label{fig:intro}
+\end{figure}
+
+Fig.~\ref{fig:intro}a shows that the peak survives. Without the extrusion, \SF{} on the coolant surface peaks at $6.9\e{7}$\,H/s at $5.8\e{4}$\,s, close in size and timing to the paper's peak, and falls to $3.0\e{6}$\,H/s at $10^7$\,s. With the extrusion the curve is almost the same: it peaks at $6.5\e{7}$\,H/s, also at $5.8\e{4}$\,s. In both geometries, the exact outflow, computed from the same solution at every step, rises monotonically, as the argument above requires. At the time of the peak it is $4.8\e{3}$\,H/s, 15\,000 times lower than \SF{}. At $10^7$\,s it reaches $8.2\e{4}$\,H/s, and $4.2\e{4}$\,H/s with the extrusion, where part of the hydrogen leaves through the top of the extrusion instead. Even then, \SF{} is still 36 (72) times too high.
+
+The peak needs no 3D geometry at all. Fig.~\ref{fig:intro}b shows a 1D slab with one trap and a recombination outlet. Its \SF{} outflow peaks at $3.3\e{-2}$ at $t=3.85$. That is 33 times the steady outflow, and about 1200 times the exact outflow at that time ($2.9\e{-5}$), which again rises monotonically.
+
+\SF{} also breaks the particle balance. Hydrogen is conserved, so the flux absorbed through the plasma surface must equal the sum of all outflows plus the rate of change of the inventory, $\mathrm dI/\mathrm dt$. In the monoblock (Fig.~\ref{fig:intro}c), the residual of this balance is 26\% of the absorbed flux when every flux comes from \SF{}, from the early transient to steady state. With the exact fluxes it stays below $4\e{-10}$ at every step. \SF{} also reports flows through faces that have none: at $10^7$\,s, $1.0\e{8}$\,H/s through the insulated end of the CuCrZr layer, 1200 times the true permeation to the coolant, and $-1.5\e{10}$\,H/s through the symmetry plane of the W.
+
+Section~\ref{sec:why} explains why \SF{} differs from the flux through the surface, and how to compute the exact flux. Section~\ref{sec:cases} shows, on 1D, 2D and 3D test cases, which part of the difference produces the peak, the wrong steady states and the broken balance. Section~\ref{sec:fix} presents the fix and checks it against analytic solutions.
+
+% =====================================================================================
+\section{Why \SF{} is wrong, and how to correct it}\label{sec:why}
+
+\subsection{The equations FESTIM solves}\label{sec:equations}
+
+We write $c$ for the concentration of mobile hydrogen and $c_t$ for that of trapped hydrogen. The trap has density $n$, trapping rate coefficient $k$ and detrapping rate $p$. Hydrogen diffuses with diffusivity $D$, and in the 1D tests a volume sink $k_s c$ removes it (Section~\ref{sec:setups}):
+\begin{equation}\label{eq:strong}
+\frac{\partial c}{\partial t} = \nabla\cdot(D\nabla c) - R - k_s c, \qquad
+\frac{\partial c_t}{\partial t} = R, \qquad R = k\,c\,(n-c_t) - p\,c_t .
+\end{equation}
+The boundary is split into Dirichlet surfaces $\Gamma_D$ with $c=c_D$ (the plasma surface and the gaps), recombination surfaces $\Gamma_R$ with outflow $-D\nabla c\cdot\mathbf n = K_r c^2$ (the coolant), and zero-flux surfaces (symmetry planes and insulated faces). Here $\mathbf n$ is the outward normal, so outflows are positive and the absorbed flux is the negative outflow of the plasma surface.
+
+FESTIM discretises $c$ and $c_t$ with P1 finite elements: $c_h=\sum_i c_i\varphi_i$, where $\varphi_i$ is the hat function of mesh node $i$. It is linear in each cell, equal to 1 at node $i$ and 0 at every other node. In each cell, $c_h$ is therefore linear, $\nabla c_h$ is constant, and $\nabla c_h$ jumps across the facets between cells. We write $h$ for the cell size. Time is discretised with backward Euler, with step $\Delta t$, and a superscript $n$ marks the previous step. The discrete problem is to find $u_h=(c_h,c_{t,h})$, with $c_h=c_D$ at the nodes of $\Gamma_D$, such that
+\begin{equation}\label{eq:weak}
+F(u_h;v)=0 \quad\text{for every test function } v=(v,v_t) \text{ with } v=0 \text{ on } \Gamma_D,
+\end{equation}
+\begin{equation}\label{eq:F}
+F(u;v) = \int_\Omega\Big[\frac{c-c^n}{\Delta t}\,v + D\nabla c\cdot\nabla v + R\,v + k_s c\,v\Big]\dd x
+       + \int_\Omega\Big[\frac{c_t-c_t^n}{\Delta t} - R\Big]v_t\dd x
+       + \int_{\Gamma_R} K_r c^2\, v\dd s .
+\end{equation}
+$F$ is FESTIM's \texttt{model.formulation}. It is linear in $v$, so (\ref{eq:weak}) is one equation per node: $F(u_h;\varphi_i)=0$ for every node $i$ not on $\Gamma_D$. Each equation is a hydrogen balance over node $i$'s share of the domain, i.e.\ the cells around node $i$ weighted by $\varphi_i$. At the nodes of $\Gamma_D$, the equation is replaced by $c_i=c_D$, so $F(u_h;\varphi_i)\neq0$ there.
+
+\subsection{What \SF{} computes}
+
+\SF{} through a surface $S$ is
+\begin{equation}\label{eq:sf}
+\text{\SF}_S = \int_S -D\nabla c_h\cdot\mathbf n\dd s ,
+\end{equation}
+with $\nabla c_h$ taken from the cell behind each facet of $S$. For the exact solution, this is the outflow through $S$. For $c_h$ it is not: the discrete equations (\ref{eq:weak}) never require the gradient of the cells along $S$ to match what crosses $S$. They only constrain the node balances $F(u_h;\varphi_i)$.
+
+\subsection{The exact flux}
+
+For the exact solution, multiplying (\ref{eq:strong}) by a function $w$ equal to 1 on $S$ and 0 on the rest of the boundary, integrating over $\Omega$, and integrating the diffusion term by parts gives $\int_S -D\nabla c\cdot\mathbf n\dd s = -F(u;w)$. The same holds in the discrete problem if $w$ is a discrete function. We take
+\begin{equation}\label{eq:w}
+w_S=\sum_{i\in S}\varphi_i ,
+\end{equation}
+the sum of the hat functions of the nodes of $S$. It equals 1 on $S$ and 0 at every other node, and it is nonzero only in the cells touching $S$. The exact flux $J_S$ through $S$ is then the outflow term in the balance of $S$'s nodes. Its form depends on the boundary condition on $S$:
+\begin{itemize}
+\item \textbf{Dirichlet:} $J_S=-F(u_h;w_S)$, the hydrogen that the condition $c=c_D$ removes (or supplies, if negative) to hold the nodes of $S$ at $c_D$.
+\item \textbf{Recombination:} $J_S=\int_S K_r c_h^2\dd s$, the outflow that the solver imposes.
+\item \textbf{Zero flux:} $J_S=0$.
+\end{itemize}
+Nodes shared by two Dirichlet surfaces, such as the edge between the plasma surface and a gap, are split equally between them. This choice affects only how the flux through that edge is shared between the two surfaces.
+
+Three properties make $J_S$ the right quantity:
+\begin{enumerate}[label=(\roman*)]
+\item \textbf{It does not depend on $w_S$ inside the domain.} Changing $w_S$ at nodes off $\Gamma_D$ adds terms $F(u_h;\varphi_i)=0$.
+\item \textbf{It conserves hydrogen exactly.} The hat functions of all nodes add up to 1, and only the nodes on $\Gamma_D$ have $F(u_h;\varphi_i)\neq0$, so $F(u_h;1)=-\sum_{S\subset\Gamma_D}J_S$. Evaluating (\ref{eq:F}) with $v=v_t=1$ instead, the trapping terms cancel and $F(u_h;1)=\mathrm dI/\mathrm dt+\int_\Omega k_s c_h\dd x+\sum_{S\subset\Gamma_R}J_S$. Here $I=\int_\Omega(c_h+c_{t,h})\dd x$ is the inventory, and $\mathrm dI/\mathrm dt$ is its backward difference. Equating the two:
+\begin{equation}\label{eq:balance}
+\underbrace{-J_\text{plasma}}_\text{absorbed} = \sum_{S\neq\text{plasma}} J_S + \frac{\mathrm dI}{\mathrm dt} + \int_\Omega k_s c_h\dd x .
+\end{equation}
+This balance holds to solver tolerance at every time step, on any mesh.
+\item \textbf{It is accurate.} $J_S$ is the consistent boundary flux of the Galerkin method~\cite{gresho1987,hughes2000}, which is known to converge faster than the gradient flux~\cite{carey1985}. In our 1D tests it converges as $h^2$, against $h$ for \SF{} (Section~\ref{sec:verification}).
+\end{enumerate}
+
+\subsection{What \SF{} adds to the exact flux}\label{sec:decomposition}
+
+Take the balance of $S$'s nodes, i.e.\ (\ref{eq:F}) with $v=v_t=w_S$ (the trapping terms cancel), and keep the diffusion term on the left:
+\begin{equation}\label{eq:share}
+-\int_\Omega D\nabla c_h\cdot\nabla w_S\dd x
+= J_S + \underbrace{\frac{\mathrm d}{\mathrm dt}\int_\Omega w_S\,(c_h+c_{t,h})\dd x}_\text{H piling up in the share}
++ \underbrace{\int_\Omega w_S\,k_s c_h\dd x}_\text{sink in the share} .
+\end{equation}
+The \emph{share} of $S$ is the layer of cells touching $S$, weighted by $w_S$, which falls linearly from 1 on $S$ to 0 one cell away. Equation (\ref{eq:share}) is exact, up to a ``corner'' term: the recombination at nodes that $S$ shares with a face of another kind. This term is below $10^{-7}$ in all our cases.
+
+\paragraph{1D.} At the outlet $x=L$, $w_S=\varphi_N$ is nonzero only in the last cell, where $\varphi_N'=1/h$ and $c_h'$ is constant. The left side of (\ref{eq:share}) is therefore exactly $-D c_h'$, which is \SF{} (for constant $D$). So
+\begin{equation}\label{eq:1d}
+\text{\SF} = J + \frac{\mathrm d}{\mathrm dt}\int_\Omega \varphi_N\,(c_h+c_{t,h})\dd x + \int_\Omega \varphi_N\,k_s c_h\dd x .
+\end{equation}
+\SF{} counts the hydrogen that accumulates in the last half cell, and the hydrogen that the sink removes there, as if it had crossed the outlet. Both terms are proportional to $h$, the width of the share. They are not proportional to $J$, so where $J$ is small they dominate: at a recombination outlet, for example, while $c$ is still small there. At the plasma surface, where the outflow is negative, \SF{} under-reads the absorbed flux by the same two terms.
+
+\paragraph{2D and 3D.} The left side of (\ref{eq:share}) is no longer \SF{}. It takes the flow from every cell around $S$'s nodes, with the whole gradient of each cell. \SF{} takes only the normal component on the facets of $S$. Let $\mathbf q=-D\nabla c_h$, which is constant in each cell, so $\nabla\cdot\mathbf q=0$ inside each cell (for constant $D$). Integrating the left side of (\ref{eq:share}) by parts cell by cell gives
+\begin{align*}
+-\int_\Omega D\nabla c_h\cdot\nabla w_S\dd x
+&= \sum_K\int_{\partial K} w_S\,\mathbf q\cdot\mathbf n_K\dd s \\
+&= \text{\SF}_S + \sum_f\int_f w_S\jump{\mathbf q\cdot\mathbf n}\dd s \\
+&\quad + \int_{\partial\Omega\setminus S} w_S\,\mathbf q\cdot\mathbf n\dd s
+- \int_S (1-w_S)\,\mathbf q\cdot\mathbf n\dd s ,
+\end{align*}
+where $f$ runs over the interior facets and $\jump{\mathbf q\cdot\mathbf n}=\mathbf q_+\cdot\mathbf n_++\mathbf q_-\cdot\mathbf n_-$ is the jump of the normal flux across $f$. Hence
+\begin{equation}\label{eq:decomposition}
+\text{\SF}_S = J_S + (\text{H piling up in the share}) + (\text{sink in the share}) + E_S ,
+\end{equation}
+\begin{equation}\label{eq:reading}
+E_S = \underbrace{-\sum_f\int_f w_S\jump{\mathbf q\cdot\mathbf n}\dd s}_\text{jump}
+\;\underbrace{-\int_{\partial\Omega\setminus S} w_S\,\mathbf q\cdot\mathbf n\dd s}_\text{side}
+\;+\underbrace{\int_S (1-w_S)\,\mathbf q\cdot\mathbf n\dd s}_\text{split} .
+\end{equation}
+We call $E_S$ the \emph{reading error}. It vanishes in 1D. Its main part is the jump term: P1 normal fluxes are discontinuous, so neighbouring cells disagree about what crosses their shared facet. The side and split terms move readings between adjacent faces where they meet, and add up to zero over all faces. Unlike the piling up, $E_S$ does not vanish at steady state. It is $O(h)$ relative to the flow through $S$'s share, including the flow along $S$, not relative to $J_S$. With variable $D$, (\ref{eq:reading}) has one more term, $-\int_\Omega w_S\nabla D\cdot\nabla c_h\dd x$, which is zero in our test cases.
+
+\paragraph{Consequence for the particle balance.} Summing (\ref{eq:decomposition}) over all faces, the side, split and corner terms cancel. Subtracting the exact balance (\ref{eq:balance}) then gives the residual of the balance written with \SF{}:
+\begin{equation}\label{eq:residual}
+\text{absorbed} - \Big(\sum_{S\neq\text{plasma}}\text{outflow}_S + \frac{\mathrm dI}{\mathrm dt} + \text{sink}\Big)\Big|_\text{\SF}
+= -\sum_S\big(\text{piling up}_S + \text{sink}_S + \text{jump}_S\big).
+\end{equation}
+So the balance written with \SF{} misses the hydrogen stored in, and removed from, the layer of cells along the whole boundary, plus the jumps. During transients the piling up dominates; at steady state the sink and jump terms remain.
+
+\subsection{How to correct it}
+
+Export $J_S$ instead of \SF{}:
+\begin{itemize}
+\item on Dirichlet surfaces, $-F(u_h;w_S)$, which costs one scalar assembly of the form the solver already has, per surface and time step, and no extra solve;
+\item on flux surfaces, the boundary-condition flux;
+\item on zero-flux surfaces, zero.
+\end{itemize}
+Section~\ref{sec:fix} gives the implementation and checks it.
+
+% =====================================================================================
+\section{Test cases: where the difference comes from}\label{sec:cases}
+
+\subsection{Setups}\label{sec:setups}
+
+All test cases are dimensionless. They use $D=1$, one trap with $n=10$, $k=10$ and $p=1$, and $c=1$ on the plasma surface. Each starts from an empty domain and runs to $t=200$, well past steady state. The outlet, which stands for the coolant, is either a recombination surface with $K_r=10^{-3}$ or a $c=0$ surface. Table~\ref{tab:setups} lists the geometries. The 2D and 3D cases are a cross-section and a quarter of a monoblock without a pipe: the gaps between monoblocks are $c=0$ faces, and the planes of symmetry are zero-flux faces. The meshes are dolfinx's structured meshes.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llllll@{}}
+\toprule
+case & domain & plasma ($c=1$) & gaps ($c=0$) & outlet & zero flux \\
+\midrule
+1D & $0\le x\le1$; 25, 50, 100, 200 cells & $x=0$ & -- & $x=1$ & -- \\
+2D & unit square; $16^2$, $32^2$, $64^2$ squares & top & right & bottom & left \\
+   & \quad of 2 triangles & & & & \\
+3D & unit cube; $8^3$, $16^3$, $24^3$ cubes & top & $x=1$, $y=1$ & bottom & $x=0$, $y=0$ \\
+   & \quad of 6 tetrahedra & & & & \\
+\bottomrule
+\end{tabular}
+\caption{Geometries and boundary conditions of the test cases. Outlet: recombination, $-D\nabla c\cdot\mathbf n=K_r c^2$ with $K_r=10^{-3}$, or $c=0$.}
+\label{tab:setups}
+\end{table}
+
+\paragraph{Why the 1D case has a sink.} In a monoblock, hydrogen diffusing from the plasma surface towards the coolant is also lost sideways to the gaps. A 1D model along the depth cannot represent this flow, but it can represent its effect. Across a block of width $e$, with $c=0$ at the gaps $y=\pm e/2$, the transverse profile is dominated by the slowest-decaying mode, $c\propto\cos(\pi y/e)$. Then $\partial^2c/\partial y^2=-(\pi/e)^2c$, so the lateral diffusion $D\,\partial^2c/\partial y^2$ enters the 1D equation as a volume sink $k_s c$ with $k_s=D(\pi/e)^2$, or $k_s=D(\pi^2/e^2+\pi^2/w^2)$ with gaps in both directions. The 1D case includes this sink, with $k_s=1$, when run with \texttt{--sink}. The sink can only remove hydrogen, so the steady outflow at the outlet must be lower with the sink than without it.
+
+\paragraph{What is recorded.} For every face and time step, we record \SF{} and the exact flux. The exact flux comes from \texttt{exact\_flux.py} on Dirichlet faces and from FESTIM's \texttt{CustomQuantity} of $K_r c^2$ on a recombination outlet. \texttt{decompose.py} computes each term of (\ref{eq:1d})--(\ref{eq:reading}) independently from the solution:
+\begin{itemize}
+\item the piling up, from $\int w_S(c_h+c_{t,h})\dd x$;
+\item the sink, from $\int w_S k_s c_h\dd x$;
+\item the reading error, from its facet integrals.
+\end{itemize}
+The exact flux plus these terms matches \SF{} to $10^{-10}$ (relative) on every face, mesh and step, so the decomposition accounts for the whole difference.
+
+\subsection{1D: the peak is hydrogen piling up, and the sink makes the steady state wrong}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_1d.pdf}
+\caption{1D slab, 50 cells, recombination outlet. (a), (b) Outflow through the outlet, without and with the sink: \SF{}, the exact flux, and the two terms of (\ref{eq:1d}), whose sum with the exact flux (dashed) lies on top of \SF{}. (c) Residual of the particle balance (\ref{eq:balance}), relative to the absorbed flux, with every flux from \SF{} (blue) or exact (orange).}
+\label{fig:1d}
+\end{figure}
+
+Fig.~\ref{fig:1d}a shows the outlet of the 1D case with recombination and no sink. \SF{} equals the exact flux plus the hydrogen piling up in the outlet's half cell, as (\ref{eq:1d}) says. The peak at $t\approx4$ is that piling up. When the diffusion front reaches the outlet, the traps in the last half cell fill, so $\partial(c+c_t)/\partial t$ is large there. Meanwhile $c$, and with it the true outflow $K_r c^2$, is still small. As the traps saturate, the piling up decays, and \SF{} falls back to the exact flux, which it reaches at steady state ($9.98\e{-4}$). The piling-up term is proportional to the width of the half cell, so the peak halves each time $h$ halves: $6.7\e{-2}$, $3.3\e{-2}$, $1.7\e{-2}$ and $8.4\e{-3}$ for 25 to 200 cells. The exact flux at that time, $2.9\e{-5}$, is the same on every mesh.
+
+With the sink (Fig.~\ref{fig:1d}b), the transient is the same, but at steady state the sink term of (\ref{eq:1d}) remains. It is about $k_s c(L)\,h/2=6.5\e{-3}$ with 50 cells, so \SF{} settles at $6.90\e{-3}$ instead of the exact $4.20\e{-4}$. This exposes the inconsistency. A sink only removes hydrogen, so it must lower the outflow. The exact flux does: from $9.98\e{-4}$ without the sink to $4.20\e{-4}$ with it. \SF{} reports the opposite: $6.90\e{-3}$, seven times the outflow without the sink and 16 times the true value. A 1D model that includes the lateral losses of a 3D monoblock in this way would thus predict \emph{more} permeation to the coolant than the same model without the losses. The error is $O(h)$, at 32, 16, 8.7 and 4.9 times the true value for 25 to 200 cells, so refining the mesh hides it only slowly.
+
+Fig.~\ref{fig:1d}c shows the particle balance (\ref{eq:balance}). With \SF{}, the residual reaches 8.4\% of the absorbed flux during the transient. It comes from the hydrogen piling up in the half cells at both faces, as (\ref{eq:residual}) says: at the plasma face early on, and at the outlet when the front arrives (3.3\% at $t=4$). Without the sink, the residual vanishes at steady state. With the sink, it stays at 2.2\%, from the sink shares at the two faces: $k_s c\,h/2 = 0.01$ at the plasma face and $6.5\e{-3}$ at the outlet. With the exact fluxes, the residual is below $3\e{-9}$ at every step.
+
+\subsection{2D and 3D: at steady state, the reading error dominates}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_2d3d_parts.pdf}
+\caption{Decomposition (\ref{eq:decomposition}) of \SF{} on the recombination outlet (bottom) and on a zero-flux face, in 2D ($32^2$) and 3D ($16^3$). The sum of the exact flux, the piling up and the reading error (dashed) lies on top of \SF{}. The exact flux through the zero-flux faces is zero. (b) and (d) use a linear scale between $\pm10^{-4}$.}
+\label{fig:parts}
+\end{figure}
+
+Fig.~\ref{fig:parts} shows the decomposition (\ref{eq:decomposition}) on the recombination outlet and on a zero-flux face. There is no sink in 2D and 3D, since the gaps are modelled.
+
+\paragraph{Outlet, transient.} As in 1D, \SF{} peaks while hydrogen piles up in the outlet's share (Fig.~\ref{fig:parts}a, c). In 2D at $t=4$, \SF{} reads $2.95\e{-2}$, of which $2.79\e{-2}$ is piling up and $1.6\e{-3}$ reading error. The exact outflow is $7.9\e{-6}$.
+
+\paragraph{Outlet, steady state.} The piling up vanishes, but the reading error does not. \SF{} reads $1.29\e{-2}$ in 2D, against an exact $1.29\e{-4}$ (100 times), and $2.16\e{-2}$ in 3D, against $3.0\e{-5}$ (717 times). The reading error is $O(h)$: $2.5\e{-2}$, $1.28\e{-2}$ and $6.6\e{-3}$ on $16^2$, $32^2$ and $64^2$, and $4.0\e{-2}$, $2.2\e{-2}$ and $1.5\e{-2}$ on $8^3$, $16^3$ and $24^3$. The exact outflow is the same on every mesh. The reading error reflects the hydrogen flowing along the outlet towards the $c=0$ gap, not the small flux through it.
+
+\paragraph{Zero-flux faces.} The exact flux through these faces is zero (Fig.~\ref{fig:parts}b, d). During the transient, hydrogen piles up next to them, but it arrives along the face, and the jump term cancels most of the piling up: in 2D at $t=0.01$, $0.146-0.141$. At steady state only the reading error is left: $-1.28\e{-2}$ in 2D and $-1.08\e{-2}$ on each zero-flux face in 3D. \SF{} thus reports a flux through a symmetry plane, as large as the outlet's reading error and of opposite sign.
+
+\paragraph{Plasma and gap faces.} Here \SF{} reads about 10\% low: in 2D on $32^2$, the absorbed flux is 2.48 against an exact 2.72. The cause is a reading error of about 0.25 that does not shrink with $h$. It comes from the cells where the $c=1$ plasma face meets a $c=0$ gap. The exact solution is singular there, which is a property of these test cases.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig_2d3d_balance.pdf}
+\caption{Residual of the particle balance (\ref{eq:balance}) relative to the absorbed flux, in 2D ($32^2$) and 3D ($16^3$), with every flux from \SF{}, and with the exact fluxes (3D, recombination outlet; the other exact cases are similar).}
+\label{fig:balance}
+\end{figure}
+
+\paragraph{Particle balance.} With \SF{}, the residual reaches 11\% (2D) and 19\% (3D) of the absorbed flux during the transient (Fig.~\ref{fig:balance}). At steady state it depends on the outlet:
+\begin{itemize}
+\item \textbf{$c=0$ outlet:} the residual stays at 1.3\% (2D) and 2.4\% (3D).
+\item \textbf{Recombination outlet:} the residual falls to $3\e{-6}$, but only because the reading errors of the outlet and of the zero-flux faces cancel (2D: $+1.29\e{-2}$ and $-1.28\e{-2}$). A closed global balance therefore does not mean that the face fluxes are right.
+\end{itemize}
+With the exact fluxes, the residual is below $10^{-11}$ at every step in all cases.
+
+% =====================================================================================
+\section{The fix: \texttt{exact\_flux.py}}\label{sec:fix}
+
+\subsection{Implementation}
+
+\texttt{exact\_flux.py} computes $J_S=-F(u_h;w_S)$ on the Dirichlet surfaces of a FESTIM~2.2 problem in about 20 lines. The core is:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}
+(v,) = model.formulation.arguments()       # test function of the mixed space
+w = fem.Function(model.function_space)      # w_S: sum of the hat functions of S
+w.x.array[dofs_S] = 1.0                     # dofs of the mobile species on S
+J_S = fem.form(-ufl.replace(model.formulation, {v: w}))
+# after each solve, before u_n is updated:
+flux = comm.allreduce(fem.assemble_scalar(J_S), op=MPI.SUM)
+\end{lstlisting}
+\end{minipage}
+
+Since $F$ contains $(c-c^n)/\Delta t$, the form must be evaluated after each solve and before $u^n$ is updated. Wrapping \texttt{model.post\_processing} does this. On a recombination surface, the exact flux is FESTIM's own \texttt{CustomQuantity} of $K_r c^2$. On a zero-flux surface it is zero. In the multi-material problem (\texttt{HydrogenTransportProblemDiscontinuous}, used for the monoblock), each subdomain has its own residual form, and \texttt{exact\_flux\_multimaterial.py} assembles it for the subdomain that $S$ bounds.
+
+\subsection{Verification against the analytic 1D steady state}\label{sec:verification}
+
+At steady state the traps are in equilibrium ($\partial c_t/\partial t=0$), so the 1D problem reduces to $D c''=k_s c$ with $c(0)=1$.
+\begin{itemize}
+\item \textbf{Without the sink,} $c=1-Jx$. At a recombination outlet $J=K_r(1-J)^2$, so $J=\big(1+2K_r-\sqrt{1+4K_r}\big)/(2K_r)=9.98005\e{-4}$. At a $c=0$ outlet $J=1$. The absorbed flux equals the outflow.
+\item \textbf{With the sink} ($k_s=D=1$), $c=\big[\sinh(1-x)+c_L\sinh x\big]/\sinh1$, where $c_L=c(1)$. At a recombination outlet, $c_L$ follows from the outflow condition $(1-c_L\cosh1)/\sinh1=K_r c_L^2$, and the absorbed flux is $(\cosh1-c_L)/\sinh1$. At a $c=0$ outlet, the outflow is $1/\sinh1$ and the absorbed flux is $\coth1$.
+\end{itemize}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+outlet & & \multicolumn{2}{c}{outflow at the outlet} & \multicolumn{2}{c}{absorbed at the plasma face} \\
+ & & no sink & with sink & no sink & with sink \\
+\midrule
+$K_r c^2$ & analytic & $9.9800\e{-4}$ & $4.1956\e{-4}$ & $9.9800\e{-4}$ & 0.76187 \\
+          & exact    & $9.9800\e{-4}$ & $4.1955\e{-4}$ & $9.9800\e{-4}$ & 0.76189 \\
+          & \SF{}    & $9.9800\e{-4}$ & $\mathbf{6.8973\e{-3}}$ & $9.9800\e{-4}$ & \textbf{0.75194} \\
+\midrule
+$c=0$     & analytic & 1 & 0.85092 & 1 & 1.31304 \\
+          & exact    & 1 & 0.85091 & 1 & 1.31305 \\
+          & \SF{}    & 1 & 0.85097 & 1 & \textbf{1.30313} \\
+\bottomrule
+\end{tabular}
+\caption{1D steady state with 50 cells: the analytic solution, the exact flux and \SF{}. Bold: \SF{} off by more than 0.1\%.}
+\label{tab:analytic}
+\end{table}
+
+Table~\ref{tab:analytic} compares both fluxes with the analytic solution. Without the sink, both are right. At steady state there is neither piling up nor a sink, so (\ref{eq:1d}) gives \SF{} $=J$. With the sink, the exact flux matches the analytic solution to $3\e{-5}$ (relative). \SF{}, in contrast:
+\begin{itemize}
+\item reads the recombination outflow 16 times too high, and higher than without the sink;
+\item reads the absorbed flux 1.3\% (recombination outlet) and 0.76\% ($c=0$ outlet) too low;
+\item is close at a $c=0$ outlet, because there the sink share is weighted by $c\approx0$.
+\end{itemize}
+Fig.~\ref{fig:convergence} shows the convergence. The exact flux converges as $h^2$: the relative error of the recombination outflow falls from $1.0\e{-4}$ to $1.6\e{-6}$ between 25 and 200 cells. \SF{} converges as $h$, from 3100\% to 390\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_convergence.pdf}
+\caption{1D with the sink: relative error of the steady-state fluxes against the analytic solution, versus the number of cells. (a) Outflow at the outlet; the exact flux at a $c=0$ outlet is converged to solver tolerance and lies below the axis. (b) Absorbed flux at the plasma face.}
+\label{fig:convergence}
+\end{figure}
+
+\subsection{Monoblock}
+
+\texttt{exact\_flux\_multimaterial.py} gives the exact fluxes of the slab monoblock (Fig.~\ref{fig:intro}a, c). The exact coolant flux rises monotonically to $8.2\e{4}$\,H/s at $10^7$\,s without the extrusion, and to $4.2\e{4}$\,H/s with it. The largest decrease between two steps, $3\e{-11}$ relative, is at steady state and within solver tolerance. The particle balance closes to $4\e{-10}$ at every step, against 26\% with \SF{}. Most of that 26\% comes from the W face of the gap, where \SF{} reads 36\% too high; the plasma surface reads 8\% too high. We did not decompose the monoblock fluxes. These two faces meet at the edge where $c$ jumps from $\varphi R_p/D_\mathrm W$ to 0, like the plasma and gap faces of the test cases, whose reading error does not shrink with $h$.
+
+\subsection{Suggested change in FESTIM}
+
+\begin{itemize}
+\item On Dirichlet surfaces, export $-F(u_h;w_S)$. The Newton solver already assembles this residual at every iteration, but \texttt{set\_bc} overwrites the rows of the Dirichlet nodes, so the value is discarded.
+\item On flux surfaces, export the boundary-condition flux.
+\item Document that \SF{} is $-D\nabla c_h\cdot\mathbf n$ of the cell behind each facet. It is not conservative, and it should not be used for small fluxes, transient outflows or particle balances.
+\end{itemize}
+
+\paragraph{Code and data.} All scripts, results and this report are at \url{https://github.com/AdriaLlealS/festim-surfaceflux}. The README describes how to reproduce every figure.
+
+\begin{thebibliography}{9}
+\bibitem{delaporte2024} R.~Delaporte-Mathurin et al., 3D effects on hydrogen transport in ITER-like monoblocks, \emph{Nucl.\ Fusion} 64 (2024) 026003. Data and code: \url{https://github.com/RemDelaporteMathurin/3d_monoblocks}.
+\bibitem{gresho1987} P.~M.~Gresho et al., The consistent Galerkin FEM for computing derived boundary quantities in thermal and/or fluids problems, \emph{Int.\ J.\ Numer.\ Meth.\ Fluids} 7 (1987) 371--394, \href{https://doi.org/10.1002/fld.1650070406}{doi:10.1002/fld.1650070406}.
+\bibitem{hughes2000} T.~J.~R.~Hughes, G.~Engel, L.~Mazzei, M.~G.~Larson, The continuous Galerkin method is locally conservative, \emph{J.\ Comput.\ Phys.} 163 (2000) 467--488, \href{https://doi.org/10.1006/jcph.2000.6577}{doi:10.1006/jcph.2000.6577}.
+\bibitem{carey1985} G.~F.~Carey, S.~S.~Chow, M.~K.~Seager, Approximate boundary-flux calculations, \emph{Comput.\ Methods Appl.\ Mech.\ Eng.} 50 (1985) 107--120.
+\end{thebibliography}
+
+\end{document}
