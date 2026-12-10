@@ -52,11 +52,11 @@ F.SurfaceFlux(field=H, surface=s, method="consistent")  # default stays "gradien
 
 - **Fixed-concentration surface** (strongly imposed): `-F(u; w_S)`. This is the residual of `model.formulation` with the test function replaced by `w_S`, the sum of the hat functions of the surface's dofs. It is the hydrogen the boundary condition supplies or removes to hold those nodes at their value. The Newton solver already assembles this residual, but `set_bc` overwrites those rows.
 - **Flux boundary condition** (`ParticleFluxBC`, `SurfaceReactionBC`, weakly imposed Dirichlet): the boundary-condition term itself. For Nitsche, this is the existing `numerical_flux`.
-- **Surface without a boundary condition:** 0.
+- **Surface with no boundary condition, or with a zero-flux one:** 0.
 
 It costs one scalar assembly per export, compiled once, and no extra solve. It closes `absorbed = Σ outflows + d(inventory)/dt + sinks` to solver tolerance, and converges as h², against h for the gradient flux. This is the consistent Galerkin boundary flux ([Gresho et al. 1987](https://doi.org/10.1002/fld.1650070406); [Hughes et al. 2000](https://doi.org/10.1006/jcph.2000.6577)). COMSOL's default boundary fluxes and the reaction forces of solid mechanics are computed the same way.
 
-The first PR would cover `HydrogenTransportProblem` (Cartesian coordinates, exterior surfaces). `HydrogenTransportProblemDiscontinuous` would follow; a working version for it is [`monoblock/exact_flux_multimaterial.py`](https://github.com/AdriaLlealS/festim-surfaceflux/blob/main/monoblock/exact_flux_multimaterial.py).
+The PR covers both `HydrogenTransportProblem` and `HydrogenTransportProblemDiscontinuous`, for exterior surfaces in Cartesian coordinates. In the discontinuous problem each subdomain has its own residual, and a surface's flux comes from the residual of the subdomain it bounds. That is how the monoblock fluxes above were computed ([`monoblock/exact_flux_multimaterial.py`](https://github.com/AdriaLlealS/festim-surfaceflux/blob/main/monoblock/exact_flux_multimaterial.py)).
 
 ## Questions
 
