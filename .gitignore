@@ -14,3 +14,8 @@ paper/*.log
 paper/*.fls
 paper/*.fdb_latexmk
 paper/*.out
+
+# LaTeX build files of the issue figure
+issue_figures/*.aux
+issue_figures/*.log
+issue_figures/monoblock.pdf

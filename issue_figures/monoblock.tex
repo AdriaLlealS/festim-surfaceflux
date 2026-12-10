@@ -1,0 +1,36 @@
+% Sketch of the simplified monoblock next to its coolant flux (issue figure).
+% Build: python issue_figures/make_issue_figures.py; cd issue_figures; pdflatex monoblock.tex
+% then: gs -q -dSAFER -dBATCH -dNOPAUSE -sDEVICE=png16m -r200 -dTextAlphaBits=4 -dGraphicsAlphaBits=4 -sOutputFile=monoblock.png monoblock.pdf
+%       convert monoblock.png -trim +repage -bordercolor white -border 20 monoblock.png
+\documentclass{article}
+\usepackage[paperwidth=192mm,paperheight=104mm,margin=2mm]{geometry}
+\pagestyle{empty}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{tikz}
+\begin{document}
+\noindent\centering
+\begin{tikzpicture}[x=13mm,y=-5.6mm,font=\small]
+  % layers (x: along the pipe, mm; y: depth, mm)
+  \fill[black!18]  (0,0) rectangle (2,5);
+  \fill[orange!30] (0,5) rectangle (2,6);
+  \fill[brown!35]  (0,6) rectangle (2,7.5);
+  \fill[brown!15]  (2,6) rectangle (2.5,7.5);
+  \draw[thick] (0,0) -- (2,0) -- (2,7.5) -- (0,7.5) -- cycle;
+  \draw (0,5) -- (2,5);  \draw (0,6) -- (2,6);
+  \draw[thick,dashed] (2,6) -- (2.5,6) -- (2.5,7.5) -- (2,7.5);
+  \node at (1,2.5) {W};  \node at (1,5.5) {Cu};  \node at (1,6.75) {CuCrZr};
+  \foreach \d/\l in {0/0,5/5,6/6,7.5/7.5} \draw (0,\d) -- (-0.08,\d) node[left] {\l};
+  \node[rotate=90] at (-0.55,3.75) {depth (mm)};
+  % boundary conditions
+  \node[above] at (1,0) {plasma: $c = \Phi R_p / D_\mathrm{W}$};
+  \draw[->] (3.0,1.3) node[right,align=left] {gap: $c = 0$} -- (2.03,1.3);
+  \draw[->] (3.0,4.6) node[right,align=left] {extrusion top\\(dashed variant): $c = 0$} -- (2.3,5.97);
+  \draw[->] (3.0,6.9) node[right,align=left] {mid-gap: zero flux} -- (2.52,6.9);
+  \draw[->] (3.0,8.1) node[right,align=left] {coolant: $K_r c^2$} -- (1.6,7.52);
+  \node[rotate=90] at (-0.12,1.9) {\footnotesize symmetry};
+  % flux plot
+  \node[anchor=west] at (5.6,3.9) {\includegraphics[width=95mm]{monoblock_flux.pdf}};
+\end{tikzpicture}
+\end{document}
