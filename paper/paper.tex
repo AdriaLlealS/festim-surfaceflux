@@ -1,0 +1,512 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\lstset{language=Python,basicstyle=\ttfamily\small,columns=fixed,basewidth=0.5em,keepspaces=true,
+  commentstyle=\color{black!55},keywordstyle=\color{blue!50!black},frame=single,
+  rulecolor=\color{black!25},xleftmargin=4pt,xrightmargin=4pt,aboveskip=6pt,belowskip=6pt}
+\newtheorem{proposition}{Proposition}
+
+\newcommand{\SF}{\texttt{SurfaceFlux}}
+\newcommand{\dd}{\,\mathrm{d}}
+\newcommand{\e}[1]{\times10^{#1}}
+\newcommand{\jump}[1]{[\![#1]\!]}
+\newcommand{\old}{\mathrm{old}}
+
+\title{Gradient-based surface fluxes in finite-element hydrogen transport simulations:\\
+spurious permeation peaks, broken particle balances,\\ and a consistent alternative}
+\author{Adrià Lleal$^{1,2}$\\[4pt]
+\small $^1$ITER Organization, Route de Vinon-sur-Verdon, CS 90 046\\
+\small 13067 St Paul-lez-Durance, France\\[2pt]
+\small $^2$Université Sorbonne Paris Nord, Laboratoire des Sciences des Procédés et des Matériaux,\\
+\small LSPM, CNRS, UPR 3407, 93430, Villetaneuse, France\\[4pt]
+\small E-mail: \href{mailto:adria.llealsirvent_ext@iter.org}{adria.llealsirvent\_ext@iter.org}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+Finite-element codes for hydrogen isotope transport commonly compute the flux through a surface by integrating $-D\nabla c_h\cdot\mathbf n$ with the gradient of the adjacent element. We show that, for linear elements, this gradient flux differs from the flux balanced by the discrete equations at the surface nodes by the hydrogen accumulating in, and removed by volume sinks from, the layer of elements along the surface and, in 2D and 3D, a reading error caused by the discontinuity of the discrete gradient. These terms are first order in the mesh size but scale with the storage, sinks and tangential flow next to the surface, not with the flux being measured. Small outflows, such as permeation to a coolant, can therefore be overestimated by orders of magnitude, and trapping produces transient peaks without physical counterpart: under constant loading from an empty state, a comparison-principle argument shows that every outflow must increase monotonically. In a simplified ITER-like monoblock, the gradient flux to the coolant peaks at about 15\,000 times the actual outflow. This reproduces a peak previously attributed to desorption from the extrusion of the cooling pipe, which our geometry does not contain, and the particle balance written with gradient fluxes misses 26\% of the absorbed flux. The consistent (variational) boundary flux, obtained by testing the discrete residual with the hat functions of the surface nodes, costs one assembly per surface and time step, closes the balance to solver tolerance and converges at second order. We document the estimators used by FESTIM, TMAP8 and COMSOL, and give recommendations.
+\end{abstract}
+
+\noindent\textbf{Keywords:} hydrogen transport; tritium permeation; trapping; finite element method; boundary flux; particle balance; plasma-facing components
+
+% =====================================================================================
+\section{Introduction}\label{sec:intro}
+
+Hydrogen isotope transport models are used to predict the tritium inventory of plasma-facing and structural components, the permeation of tritium to coolants, and the desorption spectra measured in thermal desorption spectroscopy (TDS). The models couple diffusion with trapping and detrapping at defects~\cite{mcnabb1963}, and are solved by finite-difference codes such as TMAP7~\cite{tmap7} and MHIMS~\cite{hodille2015}, by finite-element codes such as FESTIM~\cite{festim2024,festim2026} and TMAP8~\cite{tmap8,shimada2024}, and with general-purpose software such as COMSOL~\cite{comsol}. The quantities of interest are of two kinds: inventories, which are volume integrals of the solution, and fluxes through surfaces, such as the permeation flux to a coolant or the desorption flux from a sample.
+
+In finite-element codes, the flux through a surface $S$ is commonly evaluated as $\int_S -D\nabla c_h\cdot\mathbf n\dd s$, where $c_h$ is the discrete concentration and $\nabla c_h$ is taken from the element adjacent to each boundary facet. This is how FESTIM's \SF{} is defined in all the versions we inspected, and how TMAP8 evaluates fluxes through surfaces with a fixed concentration (Section~\ref{sec:codes}). It is well known in numerical analysis that this \emph{gradient flux} is less accurate than the \emph{consistent} (or variational) boundary flux, obtained from the residual of the discrete equations at the boundary nodes~\cite{carey1985,gresho1987,hughes2000,brezzi2001,cockburn2007}. The consistent flux conserves the transported quantity exactly and converges faster. In structural mechanics, support reactions are computed in this way as a matter of course~\cite{brezzi2001}. To our knowledge, the consequences of the choice for hydrogen transport with trapping have not been examined.
+
+These consequences go beyond a loss of accuracy. We came across them while reproducing the 3D simulations of ITER-like monoblocks of Delaporte-Mathurin et al.~\cite{delaporte2024}, performed with FESTIM. In that study, the permeation flux to the coolant ``reaches a maximum close to $10^5$\,s, and next decreases due to the desorption from the top surface of extrusion of the CuCrZr pipe between monoblocks''~\cite{delaporte2024}. Their data (grey in Fig.~\ref{fig:intro}a) peak at $3.05\e{7}$\,H/s at $8.9\e{4}$\,s for the whole monoblock and fall to $1.29\e{7}$\,H/s at $10^7$\,s. However, the loading, the temperature field and the boundary conditions of that simulation are constant in time, and the monoblock starts empty. Under these conditions no outflow can decrease (Section~\ref{sec:monotone}). We therefore removed the extrusion: in a simplified monoblock without it (Section~\ref{sec:monoblock}), the gradient flux to the coolant still peaks, close in size and timing to the published peak, while the consistent flux computed from the same solution rises monotonically (Fig.~\ref{fig:intro}a). The same peak appears in a one-dimensional slab (Fig.~\ref{fig:intro}b), and the particle balance written with gradient fluxes misses about a quarter of the absorbed flux (Fig.~\ref{fig:intro}c).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_intro.pdf}
+\caption{Overview. (a) Permeation flux to the coolant of a whole ITER-like monoblock: the data of Delaporte-Mathurin et al.~\cite{delaporte2024} (grey, their Fig.~7, computed with FESTIM~0.10 \SF{}), and our simplified monoblock without (solid) and with (dashed) the pipe extrusion (Section~\ref{sec:monoblock}), from the gradient flux (blue) and the consistent flux (orange). (b) Outflow through the recombination outlet of the 1D slab of Section~\ref{sec:setups} (50 cells, no sink). (c) Particle balance of the monoblock without the extrusion: absorbed flux minus all outflows and $\mathrm dI/\mathrm dt$, relative to the absorbed flux, with every flux from the gradient or from the consistent estimator.}
+\label{fig:intro}
+\end{figure}
+
+This paper explains these observations and their remedy. Its contributions are:
+\begin{enumerate}
+\item an exact decomposition of the gradient flux into the consistent flux plus the hydrogen accumulating in, and removed by sinks from, the layer of elements along the surface, plus, in 2D and 3D, a reading error from the discontinuity of the discrete gradient (Section~\ref{sec:estimators});
+\item its demonstration on 1D, 2D and 3D test cases and on a simplified monoblock: spurious transient peaks, steady-state outflows wrong by up to three orders of magnitude, a volume sink that \emph{increases} the predicted permeation, and particle balances off by up to 26\% (Sections~\ref{sec:results} and~\ref{sec:monoblock});
+\item the conditions under which the difference is large or negligible (Section~\ref{sec:when});
+\item a short implementation of the consistent flux for FESTIM, verified against analytic solutions (Section~\ref{sec:fix});
+\item a survey of the estimators used by FESTIM, TMAP8 and COMSOL, and recommendations for hydrogen transport studies (Section~\ref{sec:codes}).
+\end{enumerate}
+Inventories are volume integrals of the solution and are not affected by the choice of flux estimator. The issue concerns fluxes through surfaces, and the particle balances built from them.
+
+% =====================================================================================
+\section{Model and discretisation}\label{sec:model}
+
+\subsection{Equations}\label{sec:equations}
+
+We write $c$ for the concentration of mobile hydrogen and $c_t$ for that of trapped hydrogen. One trap type, of density $n_t$, has trapping rate coefficient $k$ and detrapping rate $p$. Hydrogen diffuses with diffusivity $D$, and, in some 1D tests, a volume sink $k_s c$ removes it (Section~\ref{sec:setups}):
+\begin{equation}\label{eq:strong}
+\frac{\partial c}{\partial t} = \nabla\cdot(D\nabla c) - R - k_s c, \qquad
+\frac{\partial c_t}{\partial t} = R, \qquad R = k\,c\,(n_t-c_t) - p\,c_t .
+\end{equation}
+The domain starts empty, $c=c_t=0$ at $t=0$, and its boundary $\partial\Omega=\Gamma_D\cup\Gamma_R\cup\Gamma_0$ is split into three parts:
+\begin{equation}\label{eq:bc}
+c = c_D \ \text{ on } \Gamma_D, \qquad
+-D\nabla c\cdot\mathbf n = K_r c^2 \ \text{ on } \Gamma_R, \qquad
+-D\nabla c\cdot\mathbf n = 0 \ \text{ on } \Gamma_0 ,
+\end{equation}
+where $\mathbf n$ is the outward normal, so outflows are positive. The Dirichlet surfaces $\Gamma_D$ are the plasma-facing surface, where implantation at a depth $R_p$ with flux $\Phi$ is represented by $c_D=\Phi R_p/D$ (in the dimensionless test cases, $c_D=1$), and surfaces with instantaneous recombination, $c_D=0$, such as the gaps between monoblocks. The recombination surfaces $\Gamma_R$ are the coolant side, with recombination coefficient $K_r$. The zero-flux surfaces $\Gamma_0$ are symmetry planes and insulated faces. The absorbed flux is the negative outflow of the plasma-facing surface. Table~\ref{tab:setups} and Fig.~\ref{fig:monoblock} give the assignment of each surface for the test cases and the monoblock. Several trap types, temperature-dependent coefficients and several materials, with continuity of $c/K_S$ at interfaces ($K_S$ the solubility), do not change the arguments below.
+
+\subsection{Outflows increase monotonically under constant loading}\label{sec:monotone}
+
+\begin{proposition}\label{prop:monotone}
+Assume that the coefficients, the temperature field and the boundary data are constant in time, that every boundary outflow is a non-decreasing function of the local concentration (as in~(\ref{eq:bc}): $c_D$ fixed, $K_r c^2$, or zero), and that the initial state is $c=c_t=0$. Then $c$ and $c_t$ are non-decreasing in time at every point, and so is every outflow, including the outflows through surfaces with $c=0$. The absorbed flux through a surface with $c=c_D>0$ is non-increasing.
+\end{proposition}
+
+The argument is the comparison principle for cooperative systems~\cite{smith1995}. System~(\ref{eq:strong}) is cooperative: an increase of $c$ can only increase the production of $c_t$ (since $\partial R/\partial c\ge0$), and an increase of $c_t$ can only increase the supply of $c$ (since $\partial(-R)/\partial c_t = k c + p\ge0$). For any $s>0$, the state at time $t+s$ evolves under the same time-independent conditions as the state at time $t$, from the initial state $u(s)\ge0=u(0)$. By the comparison principle, $u(t+s)\ge u(t)$ for all $t$. Hence the concentrations are non-decreasing in time; so is $K_rc^2$; and where $c=0$ on a surface, $c(t+s)-c(t)\ge0$ vanishes on the surface, so its outward normal derivative is non-positive and the outflow $-D\,\partial c/\partial n$ cannot decrease. The same reasoning applies to the plasma-facing surface with $c=c_D$, where the inflow can only decrease.
+
+A peak in a computed outflow under these conditions is therefore a numerical artefact. The proposition does not apply to time-dependent loading, such as pulsed operation~\cite{shimada2024}, where peaks can be physical; the estimator errors described below apply in all cases.
+
+\subsection{Discretisation}\label{sec:discretisation}
+
+FESTIM discretises $c$ and $c_t$ with continuous piecewise-linear (P1) finite elements, $c_h=\sum_i c_i\varphi_i$, where $\varphi_i$ is the hat function of mesh node $i$: linear in each element, equal to 1 at node $i$ and 0 at every other node. In each element $c_h$ is linear, so $\nabla c_h$ is constant, and $\nabla c_h$ jumps across the facets between elements. We write $h$ for the element size. Time is discretised with backward Euler, with step $\Delta t$; the superscript `old' marks the previous step.
+
+The weak form is obtained by multiplying the two equations of~(\ref{eq:strong}) by test functions $v$ and $v_t$, integrating over $\Omega$, and integrating the diffusion term by parts:
+\begin{equation}\label{eq:ibp}
+-\int_\Omega \nabla\cdot(D\nabla c)\,v\dd x = \int_\Omega D\nabla c\cdot\nabla v\dd x + \int_{\partial\Omega} \big(-D\nabla c\cdot\mathbf n\big)\,v\dd s .
+\end{equation}
+The boundary integral contains the outflow, and each type of condition in~(\ref{eq:bc}) enters it differently:
+\begin{itemize}
+\item on $\Gamma_R$ the outflow is $K_r c^2$, which gives the term $\int_{\Gamma_R}K_r c^2 v\dd s$ in~(\ref{eq:F}) below. Flux conditions are \emph{natural}: they are imposed weakly, through this integral;
+\item on $\Gamma_0$ the outflow is zero, and the surface does not appear in the equations;
+\item on $\Gamma_D$ the outflow is not known in advance. The condition $c=c_D$ is imposed \emph{strongly}, on the nodal values, and the test functions are taken to vanish there, $v=0$ on $\Gamma_D$, so the unknown outflow drops out of the equations.
+\end{itemize}
+The discrete problem is then to find $u_h=(c_h,c_{t,h})$ in the P1 space, with $c_h=c_D$ at the nodes of $\Gamma_D$, such that
+\begin{equation}\label{eq:weak}
+F(u_h;v,v_t)=0 \quad\text{for all P1 test functions } (v,v_t) \text{ with } v=0 \text{ on } \Gamma_D,
+\end{equation}
+where, for any $u=(c,c_t)$,
+\begin{equation}\label{eq:F}
+\begin{aligned}
+F(u;v,v_t) &= \int_\Omega\Big[\frac{c-c^\old}{\Delta t}\,v + D\nabla c\cdot\nabla v + R\,v + k_s c\,v\Big]\dd x
+       + \int_\Omega\Big[\frac{c_t-c_t^\old}{\Delta t} - R\Big]v_t\dd x \\
+       &\quad + \int_{\Gamma_R} K_r c^2\, v\dd s .
+\end{aligned}
+\end{equation}
+$F$ is linear in $(v,v_t)$, so~(\ref{eq:weak}) amounts to two equations per node: the balance of mobile hydrogen, $F(u_h;\varphi_i,0)=0$, at every node $i$ not on $\Gamma_D$, and the balance of trapped hydrogen, $F(u_h;0,\varphi_i)=0$, at every node. At the nodes of $\Gamma_D$ the mobile balance is replaced by $c_i=c_D$, so $F(u_h;\varphi_i,0)\neq0$ there. By~(\ref{eq:ibp}), its value is minus the outflow that the condition $c=c_D$ produces at node $i$, which Section~\ref{sec:estimators} uses. We write $F(u;w)=F(u;w,w)$ for the sum of the two balances, in which the trapping terms $R$ cancel. Since the trap balances hold at every node, $F(u_h;w)=F(u_h;w,0)$ for any P1 function $w$. $F(u_h;\varphi_i)$ is the balance of total hydrogen over the \emph{share} of node $i$: the elements around node $i$, weighted by $\varphi_i$. Other codes with continuous Galerkin discretisations, such as TMAP8 with its default first-order Lagrange elements, have the same structure. In multi-material problems FESTIM adds terms on the interfaces between materials, which enforce the continuity of $c/K_S$ and do not involve the outer boundary.
+
+% =====================================================================================
+\section{Two estimators of the flux through a surface}\label{sec:estimators}
+
+\subsection{The gradient flux}
+
+The gradient flux through a surface $S$ is
+\begin{equation}\label{eq:G}
+G_S = \int_S -D\nabla c_h\cdot\mathbf n\dd s ,
+\end{equation}
+with $\nabla c_h$ taken from the element behind each facet of $S$. For the exact solution $c$, the same integral is the outflow through $S$. For $c_h$ it is not: the discrete equations~(\ref{eq:weak}) never require the gradient of the elements along $S$ to match what crosses $S$. They only constrain the node balances $F(u_h;\varphi_i)$.
+
+\subsection{The consistent flux}
+
+Let $S\subset\Gamma_D$ be a Dirichlet surface. For the exact solution, multiplying~(\ref{eq:strong}) by a function $w$ equal to 1 on $S$ and 0 on the rest of the boundary, integrating over $\Omega$, and using~(\ref{eq:ibp}) gives $\int_S -D\nabla c\cdot\mathbf n\dd s = -F_\infty(u;w)$, where $F_\infty$ is $F$ with the time derivatives in place of the backward differences. The discrete analogue holds exactly for $F$ itself, if $w$ is a discrete function. We take
+\begin{equation}\label{eq:wS}
+w_S=\sum_{i\in S}\varphi_i ,
+\end{equation}
+the sum of the hat functions of the nodes of $S$, and define the \emph{consistent flux} through $S$ as
+\begin{itemize}
+\item on Dirichlet surfaces, $J_S=-F(u_h;w_S)$: the hydrogen that the condition $c=c_D$ removes (or supplies, if negative) to hold the nodes of $S$ at $c_D$;
+\item on recombination surfaces, $J_S=\int_S K_r c_h^2\dd s$: the outflow that the solver imposes;
+\item on zero-flux surfaces, $J_S=0$.
+\end{itemize}
+This is the consistent Galerkin boundary flux~\cite{gresho1987,hughes2000}. A node shared by two surfaces must be counted once: we assign it to the Dirichlet surface if there is one, then to the flux surface, and split it equally between surfaces of the same kind, so that the $w_S$ of all surfaces add up to 1 on the boundary. The consistent flux has three properties:
+\begin{enumerate}
+\item \textbf{It does not depend on $w_S$ inside the domain.} Changing $w_S$ at nodes off $\Gamma_D$ adds terms $F(u_h;\varphi_i)=0$.
+\item \textbf{It conserves hydrogen exactly.} The hat functions of all nodes add up to 1, and only the nodes on $\Gamma_D$ have $F(u_h;\varphi_i)\neq0$, so $F(u_h;1)=-\sum_{S\subset\Gamma_D}J_S$. Evaluating~(\ref{eq:F}) with $v=v_t=1$ instead, the trapping terms cancel and $F(u_h;1)=\mathrm dI/\mathrm dt+\int_\Omega k_s c_h\dd x+\sum_{S\subset\Gamma_R}J_S$, where $I=\int_\Omega(c_h+c_{t,h})\dd x$ is the inventory and $\mathrm dI/\mathrm dt$ its backward difference. Equating the two:
+\begin{equation}\label{eq:balance}
+\underbrace{-J_\text{plasma}}_\text{absorbed} = \sum_{S\neq\text{plasma}} J_S + \frac{\mathrm dI}{\mathrm dt} + \int_\Omega k_s c_h\dd x .
+\end{equation}
+This balance holds to solver tolerance at every time step, on any mesh.
+\item \textbf{It is accurate.} The consistent flux converges faster than the gradient flux~\cite{carey1985,brezzi2001,cockburn2007}. In our 1D tests it converges as $h^2$, against $h$ for $G_S$ (Section~\ref{sec:verification}).
+\end{enumerate}
+
+\subsection{What the gradient flux adds to the consistent flux}\label{sec:decomposition}
+
+Take the balance of $S$'s nodes, i.e.~(\ref{eq:F}) with $v=v_t=w_S$ (the trapping terms cancel), and keep the diffusion term on the left:
+\begin{equation}\label{eq:share}
+-\int_\Omega D\nabla c_h\cdot\nabla w_S\dd x
+= J_S + \underbrace{\frac{\mathrm d}{\mathrm dt}\int_\Omega w_S\,(c_h+c_{t,h})\dd x}_\text{accumulation in the share}
++ \underbrace{\int_\Omega w_S\,k_s c_h\dd x}_\text{sink in the share} .
+\end{equation}
+The share of $S$ is the layer of elements touching $S$, weighted by $w_S$, which falls from 1 on $S$ to 0 one element away. Equation~(\ref{eq:share}) is exact up to a `corner' term: the recombination at nodes that $S$ shares with a surface of another kind, which is below $10^{-7}$ in all our cases.
+
+\paragraph{1D.} At an outlet $x=L$, $w_S=\varphi_N$ is nonzero only in the last element, where $\varphi_N'=1/h$ and $c_h'$ is constant. The left side of~(\ref{eq:share}) is therefore exactly $-D c_h'$, which is the gradient flux (for constant $D$). So
+\begin{equation}\label{eq:1d}
+G = J + \frac{\mathrm d}{\mathrm dt}\int_\Omega \varphi_N\,(c_h+c_{t,h})\dd x + \int_\Omega \varphi_N\,k_s c_h\dd x .
+\end{equation}
+The gradient flux counts the hydrogen that accumulates in the last half element, and the hydrogen that the sink removes there, as if it had crossed the outlet (Fig.~\ref{fig:share}). Both terms are proportional to $h$, the width of the share, and not to $J$. At the plasma-facing surface, where the outflow is negative, $G$ under-reads the absorbed flux by the same two terms. The identity is not specific to the discretisation: for the exact solution too, the average of $-Dc'$ over the last element differs from the outflow at $x=L$ by $\int\varphi_N(\partial_t(c+c_t)+k_s c)\dd x$, as follows from changing the order of integration in the average. The gradient of a linear element is an average over the element, not a value at its boundary.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=30mm,y=20mm,font=\small]
+  \fill[green!45!black,opacity=0.13] (1,0) -- (2,1) -- (2,0) -- cycle;
+  \draw[->] (-0.15,0) -- (2.55,0) node[right] {$x$};
+  \fill[black!10] (2,0) rectangle (2.5,1.7);
+  \draw[thick] (2,0) -- (2,1.7);
+  \node[align=center,font=\footnotesize] at (2.25,1.45) {outside};
+  \foreach \x/\l in {0/x_{N-2},1/x_{N-1},2/x_N=L} \draw (\x,0.03) -- (\x,-0.03) node[below] {$\l$};
+  \draw[very thick,blue!60!black] (0,1.45) -- (1,1.1) -- (2,0.45);
+  \foreach \x/\y in {0/1.45,1/1.1,2/0.45} \fill[blue!60!black] (\x,\y) circle (1.4pt);
+  \node[blue!60!black,above] at (0.45,1.3) {$c_h$};
+  \draw[dashed,green!40!black] (1,0) -- (2,1);
+  \node[green!35!black,font=\footnotesize] at (1.33,0.6) {$\varphi_N$};
+  \node[green!30!black,font=\footnotesize,align=center] at (1.72,0.2) {share of\\node $N$};
+  \draw[->,thick,blue!60!black] (1.38,1.0) -- (1.68,1.0);
+  \node[blue!60!black,above,font=\footnotesize,align=center] at (1.5,1.03) {$G=-Dc_h'$: average\\over the element};
+  \draw[->,thick,orange!85!black] (2,0.75) -- (2.38,0.75);
+  \node[orange!85!black,below,font=\footnotesize] at (2.25,0.72) {$J$};
+\end{tikzpicture}
+\caption{The outlet of a 1D mesh. The discrete solution $c_h$ is linear in each element, so the gradient flux $G=-Dc_h'$ is the average flux over the last element. The consistent flux $J$ is the outflow balanced by the equation of node $N$, over the share of node $N$ (shaded, weighted by $\varphi_N$). Hydrogen that accumulates in the share, or that a sink removes from it, is counted by $G$ as if it had crossed the outlet, Eq.~(\ref{eq:1d}).}
+\label{fig:share}
+\end{figure}
+
+\paragraph{2D and 3D.} The left side of~(\ref{eq:share}) is no longer the gradient flux. It takes the flow from every element around $S$'s nodes, with the whole gradient of each element, whereas $G_S$ takes only the normal component on the facets of $S$. Let $\mathbf q=-D\nabla c_h$, which is constant in each element, so that $\nabla\cdot\mathbf q=0$ inside each element (for constant $D$). Integrating the left side of~(\ref{eq:share}) by parts element by element gives
+\begin{align*}
+-\int_\Omega D\nabla c_h\cdot\nabla w_S\dd x
+&= \sum_K\int_{\partial K} w_S\,\mathbf q\cdot\mathbf n_K\dd s \\
+&= G_S + \sum_f\int_f w_S\jump{\mathbf q\cdot\mathbf n}\dd s
+ + \int_{\partial\Omega\setminus S} w_S\,\mathbf q\cdot\mathbf n\dd s
+- \int_S (1-w_S)\,\mathbf q\cdot\mathbf n\dd s ,
+\end{align*}
+where $f$ runs over the interior facets and $\jump{\mathbf q\cdot\mathbf n}=\mathbf q_+\cdot\mathbf n_++\mathbf q_-\cdot\mathbf n_-$ is the jump of the normal flux across $f$. Hence
+\begin{equation}\label{eq:decomposition}
+G_S = J_S + (\text{accumulation in the share}) + (\text{sink in the share}) + E_S ,
+\end{equation}
+\begin{equation}\label{eq:reading}
+E_S = \underbrace{-\sum_f\int_f w_S\jump{\mathbf q\cdot\mathbf n}\dd s}_\text{jump}
+\;\underbrace{-\int_{\partial\Omega\setminus S} w_S\,\mathbf q\cdot\mathbf n\dd s}_\text{side}
+\;+\underbrace{\int_S (1-w_S)\,\mathbf q\cdot\mathbf n\dd s}_\text{split} .
+\end{equation}
+We call $E_S$ the \emph{reading error}. It vanishes in 1D. With variable $D$, (\ref{eq:reading}) has one more term, $-\int_\Omega w_S\nabla D\cdot\nabla c_h\dd x$, which is zero in our test cases.
+
+The jump term is the main part. Its physical origin is flow along the surface. Where the tangential flow along $S$ converges or diverges, the normal flux must change with depth, from its value on $S$ to a different value one element inside, even at steady state and even when the true flux through $S$ is zero. A linear element cannot represent this variation within an element; it appears as jumps of the piecewise-constant $\mathbf q$ between neighbouring elements, and the element behind each facet reads a normal flux that does not cross $S$. The side and split terms arise where $S$ meets another surface. The share of $S$ extends one element onto the neighbouring surface when the edge nodes are assigned to $S$ (side term), or loses part of $S$'s own facets when they are assigned to the neighbour (split term). Since the $w_S$ of all surfaces add up to 1 on the boundary, the side and split terms add up to zero over all surfaces: they only move readings between neighbouring surfaces. Unlike the accumulation, $E_S$ does not vanish at steady state. It is $O(h)$ relative to the flow through the share of $S$, including the flow along $S$, not relative to $J_S$.
+
+\paragraph{Particle balance.} Summing~(\ref{eq:decomposition}) over all surfaces, the side, split and corner terms cancel. Subtracting the balance~(\ref{eq:balance}) then gives the residual of the balance written with gradient fluxes:
+\begin{equation}\label{eq:residual}
+\text{absorbed} - \Big(\sum_{S\neq\text{plasma}}\text{outflow}_S + \frac{\mathrm dI}{\mathrm dt} + \text{sink}\Big)\Big|_G
+= -\sum_S\big(\text{accumulation}_S + \text{sink}_S + \text{jump}_S\big).
+\end{equation}
+The balance written with gradient fluxes thus misses the hydrogen stored in, and removed from, the layer of elements along the whole boundary, plus the jumps. During transients the accumulation dominates; at steady state the sink and jump terms remain.
+
+\subsection{When is the difference large?}\label{sec:when}
+
+Equation~(\ref{eq:decomposition}) gives the relative error of the gradient flux on a surface of area $|S|$ as roughly
+\begin{equation}\label{eq:indicator}
+\frac{G_S-J_S}{J_S}\approx\frac{h_\perp}{2}\;\frac{|S|\,\big(\partial_t(c+c_t)+k_s c\big)\big|_S + (\text{tangential flow term})}{J_S},
+\end{equation}
+where $h_\perp$ is the element size normal to $S$. The error is large when the flux through $S$ is small compared with what is stored, removed or transported along $S$ within one element of it. This is the typical situation for:
+\begin{itemize}
+\item permeation through thick components with trapping, during the breakthrough transient, when traps next to the outlet fill while the outflow is still small;
+\item surfaces where the concentration is not zero, such as recombination-limited, Sieverts or plasma-facing surfaces, next to which the traps hold hydrogen;
+\item models with volume sinks next to the surface, such as 1D models with lateral losses (Section~\ref{sec:setups});
+\item surfaces in 2D and 3D with flow along them, including zero-flux surfaces and symmetry planes, through which $G_S$ reports a flow that does not exist.
+\end{itemize}
+The difference is small at a Dirichlet surface with $c=0$ in 1D, provided the trapped hydrogen next to it is close to equilibrium with $c$. There, $c$ is of order $h$ in the share, so is the hydrogen trapped in equilibrium with it, and the accumulation term is of order $h^2$. In our 1D tests with a $c=0$ outlet, the largest difference over the transient falls from $5.6\e{-3}$ to $1.5\e{-3}$, $3.8\e{-4}$ and $9.6\e{-5}$ between 25 and 200 elements, below 1\% of the outflow at that time. With a recombination outlet it falls only as $h$, from $6.7\e{-2}$ to $8.3\e{-3}$, which is 2300 to 290 times the outflow at that time (Section~\ref{sec:results1d}). This protection does not hold during desorption of hydrogen trapped earlier near a $c=0$ surface, as in TDS after implantation: the accumulation term is then $(h/2)\,\partial_t c_t$ at the surface, first order in the width of the first element. Fine meshes near surfaces, common in TDS simulations, reduce all terms in proportion to that width.
+
+% =====================================================================================
+\section{Test cases}\label{sec:setups}
+
+All test cases are dimensionless. They use $D=1$, one trap with $n_t=10$, $k=10$ and $p=1$, and $c=1$ on the plasma-facing surface. Each starts from an empty domain and runs to $t=200$, well past steady state. The outlet, which represents the coolant, is either a recombination surface with $K_r=10^{-3}$ or a $c=0$ surface. Table~\ref{tab:setups} lists the geometries. The 2D and 3D cases are a cross-section and a quarter of a monoblock without a pipe: the gaps between monoblocks are $c=0$ faces, and the planes of symmetry are zero-flux faces. The meshes are structured, and all cases are solved with FESTIM~2.2.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llllll@{}}
+\toprule
+case & domain & plasma ($c=1$) & gaps ($c=0$) & outlet & zero flux \\
+\midrule
+1D & $0\le x\le1$; 25, 50, 100, 200 elements & $x=0$ & -- & $x=1$ & -- \\
+2D & unit square; $16^2$, $32^2$, $64^2$ squares & top & right & bottom & left \\
+   & \quad of 2 triangles & & & & \\
+3D & unit cube; $8^3$, $16^3$, $24^3$ cubes & top & $x=1$, $y=1$ & bottom & $x=0$, $y=0$ \\
+   & \quad of 6 tetrahedra & & & & \\
+\bottomrule
+\end{tabular}
+\caption{Geometries and boundary conditions of the test cases. Outlet: recombination, $-D\nabla c\cdot\mathbf n=K_r c^2$ with $K_r=10^{-3}$, or $c=0$.}
+\label{tab:setups}
+\end{table}
+
+\paragraph{Why the 1D case has a sink.} In a monoblock, hydrogen diffusing from the plasma-facing surface towards the coolant is also lost sideways to the gaps. A 1D model along the depth cannot represent this flow, but it can represent its effect. Across a block of width $e$, with $c=0$ at the gaps $y=\pm e/2$, the transverse profile is dominated by the slowest-decaying mode, $c\propto\cos(\pi y/e)$. Then $\partial^2c/\partial y^2=-(\pi/e)^2c$, so lateral diffusion enters the 1D equation as a volume sink $k_s c$ with $k_s=D(\pi/e)^2$, or $k_s=D(\pi^2/e^2+\pi^2/w^2)$ with gaps in two directions. The 1D case optionally includes this sink, with $k_s=1$. The sink can only remove hydrogen, so the steady outflow at the outlet must be lower with the sink than without it.
+
+\paragraph{What is recorded.} For every surface and time step, we record the gradient flux (FESTIM's \SF{}) and the consistent flux. The latter is computed as described in Section~\ref{sec:fix} on Dirichlet surfaces, and as the boundary-condition flux $\int K_r c_h^2\dd s$ on a recombination outlet. Each term of~(\ref{eq:1d})--(\ref{eq:reading}) is computed independently from the solution: the accumulation from $\int w_S(c_h+c_{t,h})\dd x$, the sink from $\int w_S k_s c_h\dd x$, and the reading error from its facet integrals. The consistent flux plus these terms matches the gradient flux to $10^{-10}$ (relative) on every surface, mesh and step, so the decomposition accounts for the whole difference.
+
+% =====================================================================================
+\section{Results}\label{sec:results}
+
+\subsection{1D: the peak is accumulation, and the sink makes the steady state wrong}\label{sec:results1d}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_1d.pdf}
+\caption{1D slab, 50 elements, recombination outlet. (a), (b) Outflow through the outlet, without and with the sink: gradient flux, consistent flux, and the two terms of~(\ref{eq:1d}), whose sum with the consistent flux (dashed) lies on top of the gradient flux. (c) Residual of the particle balance~(\ref{eq:balance}), relative to the absorbed flux, with every flux from the gradient (blue) or the consistent (orange) estimator.}
+\label{fig:1d}
+\end{figure}
+
+Fig.~\ref{fig:1d}a shows the outlet of the 1D case with recombination and no sink. The gradient flux equals the consistent flux plus the hydrogen accumulating in the outlet's half element, as~(\ref{eq:1d}) states. The peak at $t\approx4$ is that accumulation. When the diffusion front reaches the outlet, the traps in the last half element fill, so $\partial(c_h+c_{t,h})/\partial t$ is large there. Meanwhile $c_h$, and with it the outflow $K_r c_h^2$, is still small. The gradient flux peaks at $3.3\e{-2}$ at $t=3.85$: 33 times the steady outflow, and 1200 times the consistent flux at that time ($2.9\e{-5}$), which rises monotonically. As the traps saturate, the accumulation decays, and the gradient flux returns to the consistent flux at steady state ($9.98\e{-4}$). The accumulation term is proportional to the width of the half element, so the peak halves each time $h$ halves: $6.7\e{-2}$, $3.3\e{-2}$, $1.7\e{-2}$ and $8.4\e{-3}$ for 25 to 200 elements. The consistent flux at that time, $2.9\e{-5}$, is the same on every mesh.
+
+With the sink (Fig.~\ref{fig:1d}b), the transient is the same, but at steady state the sink term of~(\ref{eq:1d}) remains. It is about $k_s c_h(L)\,h/2=6.5\e{-3}$ with 50 elements, so the gradient flux settles at $6.90\e{-3}$ instead of the consistent $4.20\e{-4}$. A sink only removes hydrogen, so it must lower the outflow. The consistent flux does so, from $9.98\e{-4}$ without the sink to $4.20\e{-4}$ with it. The gradient flux reports the opposite: $6.90\e{-3}$, seven times the outflow without the sink and 16 times the true value. A 1D model that represents the lateral losses of a 3D component in this way would thus predict \emph{more} permeation than the same model without the losses. The error is $O(h)$: the gradient flux is 32, 16, 8.7 and 4.9 times the true value for 25 to 200 elements, so mesh refinement reduces it only slowly.
+
+Fig.~\ref{fig:1d}c shows the particle balance~(\ref{eq:balance}). With gradient fluxes, the residual reaches about 8\% of the absorbed flux during the transient. It comes from the accumulation in the half elements at both faces, as~(\ref{eq:residual}) states: at the plasma-facing face early on, and at the outlet when the front arrives (3.3\% at $t=4$). Without the sink, the residual vanishes at steady state. With the sink, it stays at 2.2\%, from the sink shares at the two faces: $k_s c_h\,h/2 = 0.01$ at the plasma-facing face and $6.5\e{-3}$ at the outlet. With consistent fluxes, the residual is below $3\e{-9}$ at every step.
+
+\subsection{2D and 3D: at steady state, the reading error dominates}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_2d3d_parts.pdf}
+\caption{Decomposition~(\ref{eq:decomposition}) of the gradient flux on the recombination outlet (bottom) and on a zero-flux face, in 2D ($32^2$) and 3D ($16^3$). The sum of the consistent flux, the accumulation and the reading error (dashed) lies on top of the gradient flux. The consistent flux through the zero-flux faces is zero. (b) and (d) use a linear scale between $\pm10^{-4}$.}
+\label{fig:parts}
+\end{figure}
+
+Fig.~\ref{fig:parts} shows the decomposition~(\ref{eq:decomposition}) on the recombination outlet and on a zero-flux face. There is no sink in 2D and 3D, since the gaps are modelled.
+
+\paragraph{Outlet, transient.} As in 1D, the gradient flux peaks while hydrogen accumulates in the outlet's share (Fig.~\ref{fig:parts}a, c). In 2D at $t=4$, it reads $2.95\e{-2}$, of which $2.79\e{-2}$ is accumulation and $1.6\e{-3}$ reading error. The consistent outflow is $7.9\e{-6}$.
+
+\paragraph{Outlet, steady state.} The accumulation vanishes, but the reading error does not. The gradient flux reads $1.29\e{-2}$ in 2D, against a consistent $1.29\e{-4}$ (100 times), and $2.16\e{-2}$ in 3D, against $3.0\e{-5}$ (717 times). The reading error is $O(h)$: $2.5\e{-2}$, $1.28\e{-2}$ and $6.5\e{-3}$ on $16^2$, $32^2$ and $64^2$, and $4.0\e{-2}$, $2.2\e{-2}$ and $1.5\e{-2}$ on $8^3$, $16^3$ and $24^3$. The consistent outflow is the same on every mesh. The reading error reflects the hydrogen flowing along the outlet towards the $c=0$ gap, not the small flux through the outlet.
+
+\paragraph{Zero-flux faces.} The consistent flux through these faces is zero (Fig.~\ref{fig:parts}b, d). During the transient, hydrogen accumulates next to them, but it arrives along the face, and the jump term cancels most of the accumulation: in 2D at $t=0.01$, $0.146-0.141$. At steady state only the reading error is left: $-1.28\e{-2}$ in 2D and $-1.08\e{-2}$ on each zero-flux face in 3D. The gradient flux thus reports a flow through a symmetry plane, as large as the outlet's reading error and of opposite sign.
+
+\paragraph{Plasma-facing and gap faces.} Here the gradient flux reads 8--10\% low: in 2D on $32^2$, the absorbed flux is 2.48 against a consistent 2.72. The cause is a reading error of 0.22--0.24 that does not decrease with $h$ (on $16^2$ to $64^2$). It comes from the elements where the $c=1$ plasma-facing face meets a $c=0$ gap, where the exact solution is singular.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/fig_2d3d_balance.pdf}
+\caption{Residual of the particle balance~(\ref{eq:balance}) relative to the absorbed flux, in 2D ($32^2$) and 3D ($16^3$), with every flux from the gradient estimator, and with consistent fluxes (3D, recombination outlet; the other consistent cases are similar).}
+\label{fig:balance}
+\end{figure}
+
+\paragraph{Particle balance.} With gradient fluxes, the residual reaches 11\% (2D) and 19\% (3D) of the absorbed flux during the transient (Fig.~\ref{fig:balance}). At steady state it depends on the outlet. With a $c=0$ outlet, it stays at 1.3\% (2D) and 2.4\% (3D). With a recombination outlet, it falls to $3\e{-6}$, but only because the reading errors of the outlet and of the zero-flux faces cancel (2D: $+1.29\e{-2}$ and $-1.28\e{-2}$). A closed global balance therefore does not mean that the surface fluxes are right. With consistent fluxes, the residual is below $10^{-11}$ at every step in all cases.
+
+% =====================================================================================
+\section{Application: a simplified ITER-like monoblock}\label{sec:monoblock}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=13mm,y=-5.6mm,font=\small]
+  \fill[black!18]  (0,0) rectangle (2,5);
+  \fill[orange!30] (0,5) rectangle (2,6);
+  \fill[brown!35]  (0,6) rectangle (2,7.5);
+  \fill[brown!15]  (2,6) rectangle (2.5,7.5);
+  \draw[thick] (0,0) -- (2,0) -- (2,7.5) -- (0,7.5) -- cycle;
+  \draw (0,5) -- (2,5);  \draw (0,6) -- (2,6);
+  \draw[thick,dashed] (2,6) -- (2.5,6) -- (2.5,7.5) -- (2,7.5);
+  \node at (1,2.5) {W};  \node at (1,5.5) {Cu};  \node at (1,6.75) {CuCrZr};
+  \foreach \d/\l in {0/0,5/5,6/6,7.5/7.5} \draw (0,\d) -- (-0.08,\d) node[left] {\l};
+  \node[rotate=90] at (-0.55,3.75) {depth $x$ (mm)};
+  \foreach \p/\l in {0/0,2/2,2.5/2.5} \draw (\p,7.5) -- (\p,7.65) node[below] {\l};
+  \node at (1.25,8.75) {along the pipe, $y$ (mm)};
+  \node[above] at (1,0) {plasma: $c = \Phi R_p / D_\mathrm{W}$};
+  \draw[->] (3.0,1.3) node[right,align=left] {gap: $c = 0$\\(W and Cu faces)} -- (2.03,1.3);
+  \draw[->] (3.0,5.0) node[right,align=left] {extrusion top:\\$c = 0$} -- (2.3,5.97);
+  \draw[->] (3.0,6.9) node[right,align=left] {mid-gap: zero flux} -- (2.52,6.9);
+  \draw[->] (3.0,8.0) node[right,align=left] {coolant: outflow $K_r c^2$} -- (1.6,7.52);
+  \node[rotate=90] at (-0.12,1.9) {\footnotesize symmetry};
+\end{tikzpicture}
+\caption{Cross-section of the simplified monoblock along the pipe (not to scale). We model a quarter: from the mid-plane of the monoblock ($y=0$) to the poloidal gap ($y=e/2=2$\,mm), and from the toroidal mid-plane ($z=0$) to the toroidal gap ($z=w/2=11.5$\,mm, not shown). At $z=w/2$ the W face has $c=0$ and the Cu and CuCrZr faces have zero flux. The planes $y=0$ and $z=0$ are symmetry planes (zero flux). Solid: our geometry, with the end of the CuCrZr layer at $y=e/2$ a zero-flux face. Dashed: the variant with the extrusion of Ref.~\cite{delaporte2024}, where the CuCrZr layer continues 0.5\,mm to the middle of the gap, and its top surface has $c=0$.}
+\label{fig:monoblock}
+\end{figure}
+
+\paragraph{Setup.} Our simplified monoblock (Fig.~\ref{fig:monoblock}) keeps the layers of Ref.~\cite{delaporte2024}: 5\,mm of W, 1\,mm of Cu and 1.5\,mm of CuCrZr, for a monoblock 4\,mm thick along the pipe and 23\,mm wide. It flattens the cooling pipe into a slab, so the coolant is a plane at 7.5\,mm depth, and the CuCrZr layer ends at the gap instead of continuing into it: there is no top surface of a pipe extrusion. The materials, traps, implanted flux $\Phi$, implantation depth $R_p$, recombination coefficient and boundary conditions are those of the code of Ref.~\cite{delaporte2024}. The temperature is imposed as a function of depth, taken from the steady heat-transfer solution on the axis of their cross-section (10\,MW/m$^2$). Interfaces between materials have continuity of $c/K_S$. The quarter is meshed with 327\,600 tetrahedra, refined below the plasma-facing surface and towards the gap, and the transient from an empty monoblock to $10^7$\,s is solved with FESTIM~2.2 in 239 adaptive steps. A variant adds the extrusion of Ref.~\cite{delaporte2024} (dashed in Fig.~\ref{fig:monoblock}). If the extrusion caused the peak, our geometry should have none.
+
+\paragraph{Results.} Fig.~\ref{fig:intro}a shows that the peak persists. Without the extrusion, the gradient flux to the coolant peaks at $6.9\e{7}$\,H/s at $5.8\e{4}$\,s, close in size and timing to the published peak, and falls to $3.0\e{6}$\,H/s at $10^7$\,s. With the extrusion the curve is almost the same: it peaks at $6.5\e{7}$\,H/s, also at $5.8\e{4}$\,s. In both geometries the consistent outflow, computed from the same solution at every step, rises monotonically, as Proposition~\ref{prop:monotone} requires; the largest decrease between two steps, $3\e{-11}$ relative, is at steady state and within solver tolerance. At the time of the peak it is $4.8\e{3}$\,H/s, about 15\,000 times lower than the gradient flux. At $10^7$\,s it reaches $8.2\e{4}$\,H/s, and $4.2\e{4}$\,H/s with the extrusion, where part of the hydrogen leaves through the top of the extrusion instead. Even then the gradient flux is 36 (72) times too high. The coolant outlet is a recombination surface next to traps in the CuCrZr, the situation identified in Section~\ref{sec:when}.
+
+The particle balance written with gradient fluxes has a residual of 26\% of the absorbed flux, from the early transient to steady state (Fig.~\ref{fig:intro}c). With consistent fluxes it stays below $4\e{-10}$ at every step. Most of the 26\% comes from the W face of the gap, where the gradient flux reads 36\% too high, and the plasma-facing surface reads 8\% too high. These two faces meet at the edge where $c$ jumps from $\Phi R_p/D_\mathrm W$ to 0, like the plasma-facing and gap faces of the test cases, whose reading error does not decrease with $h$. The gradient flux also reports flows through faces that have none: at $10^7$\,s, $1.0\e{8}$\,H/s through the insulated end of the CuCrZr layer, 1200 times the true permeation to the coolant, and $-1.5\e{10}$\,H/s through the symmetry plane of the W.
+
+\paragraph{Implications for Ref.~\cite{delaporte2024}.} The published coolant flux was computed with the gradient estimator of FESTIM~0.10 (Section~\ref{sec:codes}). Our results indicate that its peak is an artefact of the estimator rather than an effect of the pipe extrusion, and that its steady value is also overestimated, by a factor that depends on the geometry and the mesh and that we did not determine for the original model. The inventories, which are the main subject of Ref.~\cite{delaporte2024}, are volume integrals and are not affected.
+
+% =====================================================================================
+\section{Computing the consistent flux}\label{sec:fix}
+
+\subsection{Implementation in FESTIM}
+
+The consistent flux $J_S=-F(u_h;w_S)$ on the Dirichlet surfaces of a FESTIM~2 problem takes about 20 lines. The core is:
+
+\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}
+(v,) = model.formulation.arguments()       # test function of the mixed space
+w = fem.Function(model.function_space)      # w_S: sum of the hat functions of S
+w.x.array[dofs_S] = 1.0                     # dofs of the mobile species on S
+J_S = fem.form(-ufl.replace(model.formulation, {v: w}))
+# after each solve, before u_old is updated:
+flux = comm.allreduce(fem.assemble_scalar(J_S), op=MPI.SUM)
+\end{lstlisting}
+\end{minipage}
+
+Since $F$ contains $(c-c^\old)/\Delta t$, the form must be evaluated after each solve and before $u^\old$ is updated. On a recombination surface, the consistent flux is the boundary-condition flux, available in FESTIM as a custom surface quantity of $K_r c^2$. On a zero-flux surface it is zero. In multi-material problems (FESTIM's discontinuous formulation, used for the monoblock), each subdomain has its own residual form, which is assembled for the subdomain that $S$ bounds. The cost is one scalar assembly per surface and time step, and no extra solve. The Newton solver already assembles this residual at every iteration, but the rows of the Dirichlet nodes are overwritten by the boundary condition, so the value is discarded.
+
+\subsection{Verification against analytic 1D solutions}\label{sec:verification}
+
+At steady state the traps are in equilibrium ($\partial c_t/\partial t=0$), so the 1D problem reduces to $D c''=k_s c$ with $c(0)=1$; the solutions are given in Appendix~\ref{app:analytic}. Table~\ref{tab:analytic} compares both estimators with them.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+outlet & & \multicolumn{2}{c}{outflow at the outlet} & \multicolumn{2}{c}{absorbed at the plasma face} \\
+ & & no sink & with sink & no sink & with sink \\
+\midrule
+$K_r c^2$ & analytic   & $9.9800\e{-4}$ & $4.1956\e{-4}$ & $9.9800\e{-4}$ & 0.76187 \\
+          & consistent & $9.9800\e{-4}$ & $4.1955\e{-4}$ & $9.9800\e{-4}$ & 0.76189 \\
+          & gradient   & $9.9800\e{-4}$ & $\mathbf{6.8973\e{-3}}$ & $9.9800\e{-4}$ & \textbf{0.75194} \\
+\midrule
+$c=0$     & analytic   & 1 & 0.85092 & 1 & 1.31304 \\
+          & consistent & 1 & 0.85091 & 1 & 1.31305 \\
+          & gradient   & 1 & 0.85097 & 1 & \textbf{1.30313} \\
+\bottomrule
+\end{tabular}
+\caption{1D steady state with 50 elements: the analytic solution, the consistent flux and the gradient flux. Bold: gradient flux off by more than 0.1\%.}
+\label{tab:analytic}
+\end{table}
+
+Without the sink, both estimators are right: at steady state there is neither accumulation nor a sink, so~(\ref{eq:1d}) gives $G=J$. With the sink, the consistent flux matches the analytic solution to $3\e{-5}$ (relative). The gradient flux reads the recombination outflow 16 times too high, and higher than without the sink, and reads the absorbed flux 1.3\% (recombination outlet) and 0.76\% ($c=0$ outlet) too low. It is close at a $c=0$ outlet, because there the sink share is weighted by $c_h\approx0$. Fig.~\ref{fig:convergence} shows the convergence. The consistent flux converges as $h^2$: the relative error of the recombination outflow falls from $1.0\e{-4}$ to $1.6\e{-6}$ between 25 and 200 elements. The gradient flux converges as $h$, from 3100\% to 390\%.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig_convergence.pdf}
+\caption{1D with the sink: relative error of the steady-state fluxes against the analytic solution, versus the number of elements. (a) Outflow at the outlet; the consistent flux at a $c=0$ outlet is converged to solver tolerance and lies below the axis. (b) Absorbed flux at the plasma-facing face. Grey lines: slopes $-1$ (solid) and $-2$ (dashed).}
+\label{fig:convergence}
+\end{figure}
+
+% =====================================================================================
+\section{Surface fluxes in hydrogen transport codes}\label{sec:codes}
+
+Table~\ref{tab:codes} summarises how the codes we could inspect evaluate fluxes through surfaces. We examined the source code of FESTIM and of the MOOSE postprocessors, the input files of the TMAP8 verification, validation and example cases, and the COMSOL documentation.
+
+\begin{table}[t]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.1cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+code & surface-flux output & estimator \\
+\midrule
+FESTIM 0.10, 1.x, 2.x~\cite{festim2024,festim2026} & \SF{}: $\int_S -D\nabla c_h\cdot\mathbf n\dd s$ & gradient, on every surface type \\
+\addlinespace
+TMAP8~\cite{tmap8} (MOOSE~\cite{moose2024}) & \texttt{SideDiffusive\allowbreak FluxIntegral} and \texttt{SideDiffusive\allowbreak FluxAverage}: $-D\nabla u\cdot\mathbf n$ at the side quadrature points & gradient; used on Dirichlet surfaces, e.g.\ the permeation verification case ver-1d and the permeation to the coolant in the divertor monoblock example~\cite{shimada2024} \\
+ & side average of the boundary-condition flux (e.g.\ val-2a, val-2f) & consistent, on recombination surfaces \\
+ & residual saved in a tagged vector, summed over the boundary nodes & consistent; available in MOOSE, not used in those inputs \\
+\addlinespace
+COMSOL~\cite{comsol} & accurate boundary-flux variables (``Compute boundary fluxes'', on by default); \texttt{reacf} operator & consistent \\
+\addlinespace
+finite-difference and finite-volume codes (e.g.\ TMAP7~\cite{tmap7}, MHIMS~\cite{hodille2015}) & code-specific & depends on the scheme (see text); not verified \\
+\bottomrule
+\end{tabularx}
+\caption{Estimators of surface fluxes in hydrogen transport codes, from the source code (FESTIM v0.10.3, v1.4.2 and v2.2; MOOSE postprocessors), the TMAP8 input files, and the COMSOL~6.4 documentation.}
+\label{tab:codes}
+\end{table}
+
+\paragraph{FESTIM.} \SF{} integrates $-D\nabla c_h\cdot\mathbf n$ over the surface in all the versions we inspected (0.10.3, 1.4.2 and 2.2), on every type of surface. The development documentation lists a \texttt{numerical\_flux} for Dirichlet conditions imposed weakly with Nitsche's method~\cite{festimdocs}. A consistent flux for strongly imposed Dirichlet conditions, as in Section~\ref{sec:fix}, would close the remaining gap.
+
+\paragraph{TMAP8 and other MOOSE-based codes.} MOOSE's \texttt{SideDiffusiveFluxIntegral} and \texttt{SideDiffusiveFluxAverage} postprocessors integrate $-D\nabla u\cdot\mathbf n$ with the gradient at the quadrature points of the boundary side, i.e.\ the gradient flux. TMAP8 uses them on surfaces with fixed concentration. In the verification case ver-1d (permeation with trapping), the outflow through a $c=0$ surface is computed this way on 1000 first-order elements; in 1D at a $c=0$ surface the difference is second order (Section~\ref{sec:when}), consistent with the agreement of that case with its analytic solution. In the divertor monoblock example, which reproduces Ref.~\cite{shimada2024}, the permeation flux to the coolant is computed in the same way, on a 2D mesh with a Dirichlet condition at the cooling tube. There the reading error of Section~\ref{sec:decomposition} applies; we have not assessed its size. On recombination surfaces, the TMAP8 inputs we inspected report the boundary-condition flux itself, which is consistent. MOOSE also provides the consistent flux on any surface: the residual contributions of all kernels can be saved in a tagged vector, extracted into an auxiliary variable, and summed over the boundary nodes, as is done for reaction forces in solid mechanics. Other MOOSE-based hydrogen transport codes, such as Achlys~\cite{achlys}, have the same postprocessors available.
+
+\paragraph{COMSOL.} COMSOL computes accurate boundary-flux variables from the discrete residual by default, and provides a reaction-force operator (\texttt{reacf}) that returns the reaction of the discretised problem~\cite{comsol}. Both correspond to the consistent flux. Users who integrate an expression for $-D\nabla c\cdot\mathbf n$ themselves obtain the gradient flux instead.
+
+\paragraph{Finite-difference and finite-volume codes.} We could not inspect the source code of TMAP7 or MHIMS. For node-centred finite differences in 1D, a surface flux evaluated with a one-sided difference, $-D(c_1-c_0)/h$, is algebraically the gradient flux of linear elements, and misses the accumulation and sinks of the half cell next to the surface in the same way, Eq.~(\ref{eq:1d}). A surface flux taken from the balance of that half cell, or from the face flux of a cell-centred finite-volume scheme, is conservative by construction. Which form a given code uses should be checked before its surface fluxes are used for small or transient outflows.
+
+\paragraph{Recommendations.} For hydrogen transport simulations with finite elements, we recommend:
+\begin{enumerate}
+\item on surfaces with a flux boundary condition, report the boundary-condition flux;
+\item on Dirichlet surfaces, report the consistent flux $-F(u_h;w_S)$, which costs one assembly per surface and time step;
+\item on zero-flux surfaces, the flux is zero; the gradient flux there measures the reading error and can serve as an indicator of mesh adequacy;
+\item check the particle balance with consistent fluxes: a residual of the balance written with gradient fluxes does not indicate a solver problem, and a closed one does not guarantee correct surface fluxes;
+\item treat a peak of an outflow under constant loading from an empty state as an artefact (Proposition~\ref{prop:monotone});
+\item if the gradient flux must be used, refine the mesh next to the surface: its error decreases only in proportion to the width of the first element.
+\end{enumerate}
+
+% =====================================================================================
+\section{Conclusions}\label{sec:conclusions}
+
+The flux through a surface computed from the gradient of linear finite elements is not the flux that the discrete hydrogen transport equations balance at that surface. It differs from the consistent flux by the hydrogen accumulating in, and removed by sinks from, the layer of elements along the surface, and, in 2D and 3D, by a reading error due to the discontinuity of the discrete gradient. These terms scale with the storage, sinks and tangential flow next to the surface, not with the flux being measured. In problems with trapping they produce transient peaks without physical counterpart, steady-state outflows wrong by orders of magnitude, a volume sink that increases the predicted permeation, flows through symmetry planes, and particle balances that do not close.
+
+In a simplified ITER-like monoblock, the gradient flux to the coolant peaks at about 15\,000 times the actual outflow, reproducing a peak previously attributed to desorption from the extrusion of the cooling pipe, in a geometry that has no extrusion. The consistent flux rises monotonically, as a comparison-principle argument requires for constant loading from an empty state, and closes the particle balance to $4\e{-10}$, against a residual of 26\% with gradient fluxes.
+
+The consistent flux is an established result of numerical analysis, is the default in COMSOL, and is available in MOOSE through tagged residuals. In FESTIM, and on Dirichlet surfaces in TMAP8, the gradient flux is the standard output. Computing the consistent flux costs one assembly per surface and time step, and in our tests it converges at second order where the gradient flux converges at first order. Fluxes through surfaces, and particle balances, from earlier simulations that used the gradient flux for small or transient outflows should be re-examined; inventories are not affected.
+
+% =====================================================================================
+\section*{Code and data availability}
+All scripts, results and figures of this paper, including the implementation of the consistent flux for FESTIM~2.2 and the decomposition of the gradient flux, are available at \url{https://github.com/AdriaLlealS/festim-surfaceflux}.
+
+\section*{CRediT authorship contribution statement}
+\textbf{Adrià Lleal:} Conceptualization, Methodology, Software, Investigation, Formal analysis, Visualization, Writing -- original draft, Writing -- review \& editing.
+
+\section*{Declaration of competing interest}
+The author declares no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Declaration of generative AI and AI-assisted technologies in the writing process}
+% Adapt to your actual use before submission.
+During the preparation of this work the author used Claude (Anthropic) to assist with code development, data analysis, literature search and drafting of the manuscript. After using this tool, the author reviewed and edited the content as needed and takes full responsibility for the content of the publication.
+
+% \section*{Acknowledgements}
+
+\appendix
+\section{Analytic steady states of the 1D test case}\label{app:analytic}
+
+At steady state the traps are in equilibrium, so the 1D problem reduces to $D c''=k_s c$ on $0<x<1$ with $c(0)=1$ and $D=1$.
+\begin{itemize}
+\item \textbf{Without the sink,} $c=1-Jx$. At a recombination outlet $J=K_r(1-J)^2$, so $J=\big(1+2K_r-\sqrt{1+4K_r}\big)/(2K_r)=9.98005\e{-4}$. At a $c=0$ outlet $J=1$. The absorbed flux equals the outflow.
+\item \textbf{With the sink} ($k_s=1$), $c=\big[\sinh(1-x)+c_L\sinh x\big]/\sinh1$, where $c_L=c(1)$. At a recombination outlet, $c_L$ follows from the outflow condition $(1-c_L\cosh1)/\sinh1=K_r c_L^2$, and the absorbed flux is $(\cosh1-c_L)/\sinh1$. At a $c=0$ outlet, the outflow is $1/\sinh1$ and the absorbed flux is $\coth1$.
+\end{itemize}
+
+% =====================================================================================
+\begin{thebibliography}{99}
+\small
+\bibitem{mcnabb1963} A.~McNabb, P.~K.~Foster, A new analysis of the diffusion of hydrogen in iron and ferritic steels, \emph{Trans.\ Metall.\ Soc.\ AIME} 227 (1963) 618--627.
+\bibitem{tmap7} G.~R.~Longhurst, TMAP7 User Manual, INEEL/EXT-04-02352 Rev.~2, Idaho National Laboratory, 2008.
+\bibitem{hodille2015} E.~A.~Hodille, X.~Bonnin, R.~Bisson, T.~Angot, C.~S.~Becquart, J.~M.~Layet, C.~Grisolia, Macroscopic rate equation modeling of trapping/detrapping of hydrogen isotopes in tungsten materials, \emph{J.\ Nucl.\ Mater.} 467 (2015) 424--431, \href{https://doi.org/10.1016/j.jnucmat.2015.06.041}{doi:10.1016/j.jnucmat.2015.06.041}.
+\bibitem{festim2024} R.~Delaporte-Mathurin, J.~Dark, G.~Ferrero, E.~A.~Hodille, V.~Kulagin, S.~Meschini, FESTIM: An open-source code for hydrogen transport simulations, \emph{Int.\ J.\ Hydrogen Energy} 63 (2024) 786--802, \href{https://doi.org/10.1016/j.ijhydene.2024.03.184}{doi:10.1016/j.ijhydene.2024.03.184}.
+\bibitem{festim2026} J.~Dark, R.~Delaporte-Mathurin, J.~S.~Dokken, H.~Yang, C.~Khurana, K.~Dunnell, G.~Ferrero, V.~Kulagin, S.~Meschini, J.~Dufour, E.~A.~Hodille, FESTIM v2.0: Upgraded framework for multi-species hydrogen transport and enhanced performance, \emph{Int.\ J.\ Hydrogen Energy} 220 (2026) 153987, \href{https://doi.org/10.1016/j.ijhydene.2026.153987}{doi:10.1016/j.ijhydene.2026.153987}.
+\bibitem{tmap8} P.-C.~A.~Simon, C.~T.~Icenhour, G.~Singh, A.~D.~Lindsay, C.~V.~Bhave, L.~Yang, A.~A.~Riet, Y.~Che, P.~Humrickhouse, M.~Shimada, P.~Calderoni, MOOSE-based Tritium Migration Analysis Program, Version 8 (TMAP8) for advanced open-source tritium transport and fuel cycle modeling, \emph{Fusion Eng.\ Des.} 214 (2025) 114874, \href{https://doi.org/10.1016/j.fusengdes.2025.114874}{doi:10.1016/j.fusengdes.2025.114874}. Source code: \url{https://github.com/idaholab/TMAP8}.
+\bibitem{shimada2024} M.~Shimada, P.-C.~A.~Simon, C.~T.~Icenhour, G.~Singh, Toward a high-fidelity tritium transport modeling for retention and permeation experiments, \emph{Fusion Eng.\ Des.} 203 (2024) 114438, \href{https://doi.org/10.1016/j.fusengdes.2024.114438}{doi:10.1016/j.fusengdes.2024.114438}.
+\bibitem{comsol} COMSOL Multiphysics Reference Manual, version 6.4, section ``Computing Accurate Fluxes'', COMSOL AB, \url{https://doc.comsol.com/6.4/doc/com.comsol.help.comsol/comsol_ref_modeling.19.080.html}.
+\bibitem{carey1985} G.~F.~Carey, S.~S.~Chow, M.~K.~Seager, Approximate boundary-flux calculations, \emph{Comput.\ Methods Appl.\ Mech.\ Eng.} 50 (1985) 107--120.
+\bibitem{gresho1987} P.~M.~Gresho, R.~L.~Lee, R.~L.~Sani, M.~K.~Maslanik, B.~E.~Eaton, The consistent Galerkin FEM for computing derived boundary quantities in thermal and/or fluids problems, \emph{Int.\ J.\ Numer.\ Meth.\ Fluids} 7 (1987) 371--394, \href{https://doi.org/10.1002/fld.1650070406}{doi:10.1002/fld.1650070406}.
+\bibitem{hughes2000} T.~J.~R.~Hughes, G.~Engel, L.~Mazzei, M.~G.~Larson, The continuous Galerkin method is locally conservative, \emph{J.\ Comput.\ Phys.} 163 (2000) 467--488, \href{https://doi.org/10.1006/jcph.2000.6577}{doi:10.1006/jcph.2000.6577}.
+\bibitem{brezzi2001} F.~Brezzi, T.~J.~R.~Hughes, E.~Süli, Variational approximation of flux in conforming finite element methods for elliptic partial differential equations: a model problem, \emph{Rend.\ Mat.\ Acc.\ Lincei} s.~9, 12 (2001) 159--166.
+\bibitem{cockburn2007} B.~Cockburn, J.~Gopalakrishnan, H.~Wang, Locally conservative fluxes for the continuous Galerkin method, \emph{SIAM J.\ Numer.\ Anal.} 45 (2007) 1742--1776.
+\bibitem{delaporte2024} R.~Delaporte-Mathurin, R.~Chochoy, J.~Mougenot, Y.~Charles, E.~A.~Hodille, C.~Grisolia, 3D effects on hydrogen transport in ITER-like monoblocks, \emph{Nucl.\ Fusion} 64 (2024) 026003, \href{https://doi.org/10.1088/1741-4326/ad1019}{doi:10.1088/1741-4326/ad1019}. Data and code: \url{https://github.com/RemDelaporteMathurin/3d_monoblocks}.
+\bibitem{smith1995} H.~L.~Smith, \emph{Monotone Dynamical Systems: An Introduction to the Theory of Competitive and Cooperative Systems}, Mathematical Surveys and Monographs 41, American Mathematical Society, Providence, 1995.
+\bibitem{moose2024} G.~Giudicelli, A.~Lindsay, L.~Harbour, C.~Icenhour, M.~Li, J.~E.~Hansel, et al., 3.0 -- MOOSE: Enabling massively parallel multiphysics simulations, \emph{SoftwareX} 26 (2024) 101690, \href{https://doi.org/10.1016/j.softx.2024.101690}{doi:10.1016/j.softx.2024.101690}.
+\bibitem{festimdocs} FESTIM documentation, API reference (latest), \url{https://festim.readthedocs.io/en/latest/api/index.html}, accessed December 2026.
+\bibitem{achlys} Achlys: tritium diffusion in MOOSE (archived 2025), \url{https://github.com/aurora-multiphysics/achlys}, accessed December 2026.
+\end{thebibliography}
+
+\end{document}

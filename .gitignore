@@ -5,3 +5,12 @@ report/*.log
 report/*.fls
 report/*.fdb_latexmk
 report/*.out
+
+# arXiv upload files and LaTeX build files of the paper
+paper/arxiv_submission.tar.gz
+paper/arxiv_metadata.txt
+paper/*.aux
+paper/*.log
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.out

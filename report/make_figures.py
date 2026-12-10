@@ -1,8 +1,9 @@
 """Figures of the report (report/figures/*.pdf) and the numbers quoted in its text.
 
-usage: python report/make_figures.py   (from the repository root; reads results/)
+usage: python report/make_figures.py [--paper]   (from the repository root; reads results/)
 """
 
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -14,7 +15,12 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 RES = ROOT / "results"
-OUT = ROOT / "report" / "figures"
+# --paper: journal wording, written to paper/figures (default: the report)
+PAPER = "--paper" in sys.argv
+OUT = ROOT / ("paper" if PAPER else "report") / "figures"
+L_SF = "gradient flux" if PAPER else "SurfaceFlux"
+L_EX = "consistent flux" if PAPER else "exact"
+L_REF = "Delaporte-Mathurin et al. 2024" if PAPER else "paper, Fig. 7 (FESTIM 0.10 SurfaceFlux)"
 OUT.mkdir(parents=True, exist_ok=True)
 REMI = ROOT / "monoblock" / "reference" / "delaporte-mathurin2024_instant_recomb_derived_quantities.csv"
 
@@ -94,15 +100,15 @@ if REMI.exists():
     r = pd.read_csv(REMI)
     flux = -4.0 * r["Flux surface 10: solute"]  # quarter model, outflow < 0 in the CSV
     ax.plot(r["t(s)"], flux, color=GREY, lw=2.4, alpha=0.8,
-            label="paper, Fig. 7 (FESTIM 0.10, SurfaceFlux)")
+            label=L_REF)
     i = flux.idxmax()
     note(f"Remi CSV coolant peak {flux[i]:.3g} H/s at {r['t(s)'][i]:.3g} s, "
          f"end {flux.iloc[-1]:.3g}")
 for d, ls, what in ((nostub, "-", "no extrusion"), (stub, "--", "with extrusion")):
     if d is None:
         continue
-    ax.plot(d.t, d.sf_coolant, color=SF, ls=ls, label=f"slab, {what}: SurfaceFlux")
-    ax.plot(d.t, d.exact_coolant, color=EXACT, ls=ls, label=f"slab, {what}: exact")
+    ax.plot(d.t, d.sf_coolant, color=SF, ls=ls, label=f"slab, {what}: {L_SF}")
+    ax.plot(d.t, d.exact_coolant, color=EXACT, ls=ls, label=f"slab, {what}: {L_EX}")
     i = d.sf_coolant.idxmax()
     note(f"slab {what}: SF coolant peak {d.sf_coolant[i]:.3g} H/s at {d.t[i]:.3g} s, exact there "
          f"{d.exact_coolant[i]:.3g}; end SF {d.sf_coolant.iloc[-1]:.3g} exact {d.exact_coolant.iloc[-1]:.3g}; "
@@ -117,8 +123,8 @@ label(ax, "a")
 
 ax = axes[1]
 d = toy("case_1d_recomb_nosink_50.csv")
-ax.plot(d.t, d.exported_outlet, color=SF, label="SurfaceFlux")
-ax.plot(d.t, d.exact_outlet, color=EXACT, label=r"exact ($K_r c^2$)")
+ax.plot(d.t, d.exported_outlet, color=SF, label=L_SF)
+ax.plot(d.t, d.exact_outlet, color=EXACT, label=L_EX + r" ($K_r c^2$)")
 ax.set_yscale("log")
 ax.set_ylim(1e-7, 1e-1)
 ax.set_xlim(1e-2, 200)
@@ -132,7 +138,7 @@ note(f"1D 50 cells recomb nosink: SF peak {d.exported_outlet[i]:.3g} at t={d.t[i
 
 ax = axes[2]
 if nostub is not None:
-    for method, color, name in (("sf", SF, "SurfaceFlux"), ("exact", EXACT, "exact")):
+    for method, color, name in (("sf", SF, L_SF), ("exact", EXACT, L_EX)):
         res = monoblock_residual(nostub, method)
         ax.plot(nostub.t, np.abs(res), color=color, label=f"{name} on every face")
         note(f"slab nostub balance {name}: max |res| {np.abs(res).max():.2g} (t={nostub.t[np.abs(res).idxmax()]:.3g}), "
@@ -148,8 +154,8 @@ logx(ax, "$t$ (s)")
 ax.set_ylabel("|balance residual| / absorbed")
 ax.set_title("monoblock: particle balance", loc="left")
 label(ax, "c")
-key = [plt.Line2D([], [], color=GREY, lw=2.4, alpha=0.8, label="paper, Fig. 7 (FESTIM 0.10 SurfaceFlux)"),
-       plt.Line2D([], [], color=SF, label="SurfaceFlux"), plt.Line2D([], [], color=EXACT, label="exact"),
+key = [plt.Line2D([], [], color=GREY, lw=2.4, alpha=0.8, label=L_REF),
+       plt.Line2D([], [], color=SF, label=L_SF), plt.Line2D([], [], color=EXACT, label=L_EX),
        plt.Line2D([], [], color=INK, lw=1.0, label="slab, no extrusion"),
        plt.Line2D([], [], color=INK, lw=1.0, ls="--", label="slab, with extrusion")]
 fig.legend(handles=key, frameon=False, ncol=5, loc="lower center", fontsize=7)
@@ -165,8 +171,8 @@ for ax, (name, title, letter) in zip(axes[:2], (
     d = toy(name)
     piling = rate(d.t, d.wall_inventory_outlet)
     sink = d.wall_sink_outlet if "wall_sink_outlet" in d else 0.0 * d.t
-    ax.plot(d.t, d.exported_outlet, color=SF, lw=2.4, label="SurfaceFlux")
-    ax.plot(d.t, d.exact_outlet, color=EXACT, label="exact")
+    ax.plot(d.t, d.exported_outlet, color=SF, lw=2.4, label=L_SF)
+    ax.plot(d.t, d.exact_outlet, color=EXACT, label=L_EX)
     ax.plot(d.t, piling, color=PILING, lw=1.2, label="H piling up in the share")
     if "wall_sink_outlet" in d:
         ax.plot(d.t, sink, color=SINK, lw=1.2, label="sink in the share")
@@ -187,7 +193,7 @@ ax = axes[2]
 for name, ls, what in (("case_1d_recomb_nosink_50.csv", "-", "no sink"),
                        ("case_1d_recomb_sink_50.csv", "--", "with sink")):
     d = toy(name)
-    for method, color, m in (("exported", SF, "SurfaceFlux"), ("exact", EXACT, "exact")):
+    for method, color, m in (("exported", SF, L_SF), ("exact", EXACT, L_EX)):
         res = toy_residual(d, 1, method)
         ax.plot(d.t, np.abs(res), color=color, ls=ls, label=f"{m}, {what}")
         late = d.t >= T_MIN
@@ -214,8 +220,8 @@ for ax, (name, w, title, scale, letter) in zip(axes.flat, (
         ("case_3d_recomb_16.csv", "sym_x", r"3D, $16^3$: $x = 0$ (zero flux)", "symlog", "d"))):
     d = toy(name)
     piling, reading, corner = parts(d, w)
-    ax.plot(d.t, d[f"exported_{w}"], color=SF, lw=2.4, label="SurfaceFlux")
-    ax.plot(d.t, d[f"exact_{w}"], color=EXACT, label="exact")
+    ax.plot(d.t, d[f"exported_{w}"], color=SF, lw=2.4, label=L_SF)
+    ax.plot(d.t, d[f"exact_{w}"], color=EXACT, label=L_EX)
     ax.plot(d.t, piling, color=PILING, lw=1.2, label="H piling up in the share")
     ax.plot(d.t, reading, color=READING, lw=1.2, label="reading error")
     ax.plot(d.t, d[f"exact_{w}"] + piling + reading + corner, color=INK, lw=1.0, ls=(0, (4, 3)),
@@ -254,12 +260,12 @@ for name, dim, color, ls, what in (
     d = toy(name)
     res = toy_residual(d, dim, "exported")
     late = d.t >= T_MIN
-    ax.plot(d.t[late], np.abs(res[late]), color=color, ls=ls, label=f"SurfaceFlux, {what}")
+    ax.plot(d.t[late], np.abs(res[late]), color=color, ls=ls, label=f"{L_SF}, {what}")
     ex = toy_residual(d, dim, "exact")
     note(f"{name} balance: SF max {np.abs(res[late]).max():.2g} end {res.iloc[-1]:.2g}; exact max {np.abs(ex[late]).max():.1g}")
 d = toy("case_3d_recomb_16.csv")
 ex = toy_residual(d, 3, "exact")
-ax.plot(d.t[d.t >= T_MIN], np.abs(ex[d.t >= T_MIN]), color=EXACT, label=r"exact, 3D, $K_r c^2$ outlet")
+ax.plot(d.t[d.t >= T_MIN], np.abs(ex[d.t >= T_MIN]), color=EXACT, label=L_EX + r", 3D, $K_r c^2$ outlet")
 ax.set_yscale("log")
 ax.set_ylim(1e-16, 1)
 ax.set_xlim(1e-2, 200)
@@ -301,10 +307,10 @@ for outlet, mk in (("recomb", "o"), ("zero", "s")):
         err["sf_in"].append(abs(-d.exported_plasma - a_in) / a_in)
         err["ex_in"].append(abs(-d.exact_plasma - a_in) / a_in)
     what = r"$K_r c^2$ outlet" if outlet == "recomb" else "$c = 0$ outlet"
-    axes[0].loglog(cells, err["sf_out"], color=SF, marker=mk, label=f"SurfaceFlux, {what}")
-    axes[0].loglog(cells, err["ex_out"], color=EXACT, marker=mk, label=f"exact, {what}")
-    axes[1].loglog(cells, err["sf_in"], color=SF, marker=mk, label=f"SurfaceFlux, {what}")
-    axes[1].loglog(cells, err["ex_in"], color=EXACT, marker=mk, label=f"exact, {what}")
+    axes[0].loglog(cells, err["sf_out"], color=SF, marker=mk, label=f"{L_SF}, {what}")
+    axes[0].loglog(cells, err["ex_out"], color=EXACT, marker=mk, label=f"{L_EX}, {what}")
+    axes[1].loglog(cells, err["sf_in"], color=SF, marker=mk, label=f"{L_SF}, {what}")
+    axes[1].loglog(cells, err["ex_in"], color=EXACT, marker=mk, label=f"{L_EX}, {what}")
 for ax, title, letter in zip(axes, ("outflow at the outlet", "absorbed at the plasma face"), "ab"):
     x = np.array([30, 170])
     y1, y2 = (0.6, 2e-6) if letter == "a" else (0.1, 3e-6)  # reference slopes, clear of the data
